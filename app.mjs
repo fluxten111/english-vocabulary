@@ -61,7 +61,7 @@ async function auditStoredContent(){
   const items=db.words.filter(w=>w.content);
   for(const word of items){
     const fingerprint=canonical(word.content);
-    try{await checkReviewedContent(word,word.content,reviewedContent);
+    try{await checkReviewedContent(word,word.content,reviewedContent,contentConfig.servicePublicKeys||[]);
       if(canonical(db.words.find(w=>w.id===word.id)?.content)===fingerprint){
         checkedContent.set(word.id,fingerprint);
         const upgrade=await reviewedUpgrade(word,reviewedLessons,reviewedContent);
@@ -124,7 +124,7 @@ function paintWaiting(){
   const available=availableGroupIds(s),state=preparationState(w,status,s.batchId),readyNow=usable(w,s.phase);
   view.title.textContent=readyNow?'本词内容已就绪':state==='准备中'?'本词内容准备中':state==='失败'?'本词内容准备失败':'本词内容待补充';
   view.message.textContent=`当前位置及原词表已保留。本组另有 ${available.filter(id=>id!==w.id).length} 项内容已就绪。${s.studyPlan?.done.length?`已有 ${s.studyPlan.done.length} 个词完成全部必要步骤，整组仍未完成。`:''}待补项不会被算作完成。`;
-  view.choose.textContent=`先学本组已就绪词（${available.length}项）`;view.choose.disabled=loadFailed||!available.length||available.includes(w.id);
+  view.choose.textContent=`先学本组已就绪词（${available.length}项）`;view.choose.hidden=!available.length||available.includes(w.id);view.choose.disabled=loadFailed||view.choose.hidden;
 }
 function progressMarkup(batchId){return `<section class="preparation" data-preparation="${escape(batchId)}" aria-label="学习内容准备状态"></section>`;}
 function paintPreparation(latest=null,batchId=null){
@@ -404,6 +404,7 @@ function renderStudy(){
   }
   const w=db.words.find(x=>x.id===currentId(db,s)),c=w?.content;
   if(!usable(w,s.phase)){
+    document.querySelector('.study-card')?.classList.toggle('is-waiting',true);
     lesson.innerHTML=`<div class="waiting"><h2 id="waitingTitle">本词内容待补充</h2><p>当前待处理项：<span lang="en">原词表第 ${b.wordIds.indexOf(w?.id)+1} 项</span></p><p id="waitingMessage">当前位置及原词表已保留，待补项不会算作完成。</p></div><div id="waitingActions" class="row"></div>${progressMarkup(s.batchId)}`;
     const choose=button('先学本组已就绪词',()=>{const ids=availableGroupIds(db.sessions.find(x=>x.id===active));if(update(d=>deferUnavailable(d,active,ids)))render();},$('#waitingActions'),'primary');
     button('保留词表并返回',()=>go('home'),$('#waitingActions'),'subtle');

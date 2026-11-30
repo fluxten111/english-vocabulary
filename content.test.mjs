@@ -1,6 +1,12 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {createPreparer,createDictionaryClient,validatePreparedResponse,checkReviewedContent,contentDigest,MAX_WAIT_MS} from './content.mjs';
 import {fresh,createBatch,ready} from './core.mjs';
+test('HTTP is allowed only for explicitly isolated loopback preview, never arbitrary remote endpoints',()=>{
+ const config={apiBase:'http://127.0.0.1:8804/api',automaticQueriesApproved:true,contentRetentionApproved:true};
+ assert.throws(()=>createDictionaryClient(config).preflight(),/尚未启用/);
+ assert.doesNotThrow(()=>createDictionaryClient({...config,localPreview:true}).preflight());
+ assert.throws(()=>createDictionaryClient({...config,localPreview:true,apiBase:'http://evil.invalid'}).preflight(),/尚未启用/);
+});
 const flush=async()=>{for(let i=0;i<25;i++)await Promise.resolve()};
 function clock(){let t=0,n=0;const timers=new Map();return{now:()=>t,set:(fn,ms)=>{const id=++n;timers.set(id,{at:t+ms,fn});return id},clear:id=>timers.delete(id),async advance(ms){const end=t+ms;while(true){const next=[...timers].filter(([,x])=>x.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!next)break;t=next[1].at;timers.delete(next[0]);next[1].fn();await flush()}t=end;await flush()},get count(){return timers.size}}}
 function setup({n=12,lookup=async()=>({status:'ready'}),commit}={}){const d=fresh();createBatch(d,Array.from({length:n},(_,i)=>'word'+String.fromCharCode(97+i)).join(','),'test');const b=d.batches[0],c=clock(),usable=new Set(),states=[],calls=[];let commits=0;const p=createPreparer({getBatch:()=>b,getWords:()=>d.words,usable:w=>usable.has(w.id),lookup:(w,o)=>{calls.push(w.id);return lookup(w,o)},commit:async(batch,w,r,guard)=>{guard();if(commit)return commit(batch,w,r,guard);usable.add(w.id);commits++},publish:(id,s)=>{states.push(s);b.preparation=s},now:c.now,setTimer:c.set,clearTimer:c.clear,makeId:()=>crypto.randomUUID()});return{d,b,c,p,states,calls,usable,get commits(){return commits}}}

@@ -13,3 +13,14 @@ test('reviewed materials keep dictionary audio/IPA, bind details in digest and s
   await checkReviewedContent({id:'new-word',normalized:'ice'},content,[record]);
   const changed=structuredClone(content);changed.details.explanationZh='被篡改';await assert.rejects(()=>checkReviewedContent({normalized:'ice'},changed,[record]));
 });
+test('pronunciation-only corrections have distinct versions and both orders of review records preserve old and new materials',async()=>{
+ const old=await compileReviewedMaterial('ice',candidate,generated,review);
+ const corrected=structuredClone(candidate);corrected.pronunciations[0].ipa='ˈaɪs';
+ const next=await compileReviewedMaterial('ice',corrected,generated,review);
+ assert.notEqual(old.content.reviewId,next.content.reviewId);
+ for(const records of [[old.record,next.record],[next.record,old.record]]){
+  await checkReviewedContent({normalized:'ice'},old.content,records);
+  await checkReviewedContent({normalized:'ice'},next.content,records);
+ }
+ assert.equal(old.content.ipa,'aɪs');
+});

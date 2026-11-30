@@ -200,7 +200,7 @@ test('Q3a：全组待补显示明确终态，不允许用先学入口伪造进�
  const t=await setup({allMissing:true,lookup:async()=>({status:'review_required'})});
  assert.match(t.nodes.get('#lesson').innerHTML,/本词内容待补充/);
  const choose=t.nodes.get('#waitingActions').children.find(n=>n.textContent.startsWith('先学本组已就绪词'));
- assert.equal(choose.disabled,true);const before=t.state();choose.onclick();assert.deepEqual(t.state(),before);
+ assert.equal(choose.disabled,true);assert.equal(choose.hidden,true);const before=t.state();choose.onclick();assert.deepEqual(t.state(),before);
  assert.equal(t.state().batches[0].completedAt,null);
 });
 test('Q3a：启动核对尚未完成时，等待页不泄露声音、发音和默写的拼写',async()=>{

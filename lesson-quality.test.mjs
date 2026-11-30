@@ -12,3 +12,11 @@ test('missing Chinese, repeated examples and answer-bearing cues cannot pass mec
   }
 });
 test('mechanical success still explicitly requires semantic review',()=>{const r=inspectLessonQuality(lesson);assert.equal(r.acceptable,true);assert.equal(r.semanticReviewed,false);});
+test('Latin phonetic notations are rejected while normal slashes and hyphens remain allowed',()=>{
+ for(const ipa of ['/juː/','/ju/','[ju]']){
+  const r=inspectLessonQuality({...lesson,word:'you',explanationZh:'you 的读音为 '+ipa+'。'});
+  assert.equal(r.acceptable,false,ipa);assert(r.issues.some(x=>x.code==='GENERATED_PHONETICS'));
+ }
+ const r=inspectLessonQuality({...lesson,explanationZh:'作动词时可用 record sth / record a meeting。well-known 含连字符。'});
+ assert.equal(r.acceptable,true);
+});
