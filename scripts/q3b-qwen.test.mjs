@@ -1,0 +1,65 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import * as sample from './q3b-qwen.mjs';
+
+const config={apiKey:'SYNTHETIC-KEY',baseUrl:'https://testworkspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+  model:'qwen3.7-flash-2026-07-15'};
+const input={word:'ice',targetSenseHint:'水结成的冰'};
+const lesson={status:'candidate',reasonZh:'',word:'ice',targetSense:'frozen water',partOfSpeech:'noun',
+  cueEn:'Frozen water.',definitionEn:'Water that has frozen.',definitionZh:'冰。',
+  examples:[{en:'The ice melted.',zh:'冰融化了。'},{en:'Put ice in the glass.',zh:'在杯子里放冰。'},
+    {en:'The lake was covered with ice.',zh:'湖面结了冰。'}],
+  usage:[{en:'a piece of ice',zh:'一块冰。'}],forms:[],confusion:[],explanationZh:'通常用作不可数名词。'};
+
+test('no paid request occurs without approval, a key and the approved endpoint/model',async()=>{
+  let calls=0;
+  for(const options of [{approved:false,config},{approved:true,config:{...config,apiKey:''}},
+    {approved:true,config:{...config,baseUrl:'https://other.invalid/v1'}},
+    {approved:true,config:{...config,model:'expensive-model'}}]){
+    await assert.rejects(()=>sample.generateSample(input,{...options,reserve:async()=>{},fetcher:async()=>{calls++;}}));
+  }
+  assert.equal(calls,0);
+});
+
+test('budget must be durably reserved before the only request; redirect-following is disabled',async()=>{
+  const order=[];
+  const r=await sample.generateSample(input,{approved:true,config,
+    reserve:async amount=>{assert(amount>0&&amount<=0.01);order.push('reserve');},
+    fetcher:async(url,options)=>{order.push('fetch');
+      assert.equal(url,'https://testworkspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions');
+      assert.equal(options.redirect,'error');
+      const body=JSON.parse(options.body);assert.equal(body.max_tokens,3000);
+      assert.equal(body.enable_thinking,false);
+      return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(lesson)}}],
+        usage:{prompt_tokens:1000,completion_tokens:100}});
+    }});
+  assert.deepEqual(order,['reserve','fetch']);assert.equal(r.status,'review_required');
+  assert.equal(r.checked,false);assert.equal(r.usage.costCny,0.00028);
+  assert.deepEqual(r.lesson,lesson);assert.equal(JSON.stringify(r).includes('SYNTHETIC-KEY'),false);
+});
+
+test('denied budget performs no request; API errors are not retried or echoed with secrets',async()=>{
+  let calls=0;
+  await assert.rejects(()=>sample.generateSample(input,{approved:true,config,
+    reserve:async()=>{throw Error('BUDGET_EXHAUSTED');},fetcher:async()=>{calls++;}}),/BUDGET_EXHAUSTED/);
+  assert.equal(calls,0);
+  await assert.rejects(()=>sample.generateSample(input,{approved:true,config,reserve:async()=>{},
+    fetcher:async()=>{calls++;return new Response('SYNTHETIC-KEY',{status:429});}}),/QWEN_HTTP_429/);
+  assert.equal(calls,1);
+});
+
+test('truncated output, wrong words, fabricated approval and missing explanations are rejected',async()=>{
+  for(const [change,finish] of [[{},'length'],[{word:'water'},'stop'],[{checked:true},'stop'],
+    [{examples:[]},'stop'],[{explanationZh:''},'stop']]){
+    await assert.rejects(()=>sample.generateSample(input,{approved:true,config,reserve:async()=>{},
+      fetcher:async()=>Response.json({choices:[{finish_reason:finish,message:{content:JSON.stringify({...lesson,...change})}}]})}),
+    /INVALID_QWEN_OUTPUT/);
+  }
+});
+
+test('missing usage is unknown rather than zero; reported usage beyond the reserved bound stops the sample',async()=>{
+  const invoke=usage=>sample.generateSample(input,{approved:true,config,reserve:async()=>{},
+    fetcher:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(lesson)}}],usage})});
+  assert.equal((await invoke(undefined)).usage,null);
+  await assert.rejects(()=>invoke({prompt_tokens:100000,completion_tokens:100000}),/USAGE_EXCEEDS_RESERVATION/);
+});

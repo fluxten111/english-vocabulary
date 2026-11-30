@@ -12,31 +12,71 @@ export function plain(value) {
     .replace(/\{dxt\|([^|}]+)[^}]*\}/g,'$1').replace(/\{bc\}/g,'')
     .replace(/\{ldquo\}|\{rdquo\}/g,'"').replace(/\{[^}]*\}/g,'').trim();
 }
-export function candidatesFor(raw,normalizedForm) {
-  if(!Array.isArray(raw)||raw.every(x=>typeof x==='string'))return [];
-  const candidates=[];
-  for(const entry of raw){
-    if(!entry||typeof entry!=='object'||typeof entry.meta?.id!=='string')continue;
-    const headword=entry.hwi?.hw?.replace(/\*/g,'');
-    if(typeof headword!=='string'||norm(headword)!==normalizedForm)continue;
-    const pronunciations=(entry.hwi?.prs||[]).filter(p=>typeof p.ipa==='string'&&p.sound?.audio)
-      .map(p=>({ipa:p.ipa,audioId:p.sound.audio,label:[p.l,p.l2].filter(Boolean).join(' ')}));
-    const walk=(value,path)=>{
+const array=value=>Array.isArray(value)?value:[];
+const writtenForm=value=>typeof value==='string'?value.replace(/\*/g,''):'';
+function pronunciationsFor(value) {
+  return array(value).filter(p=>p&&typeof p.ipa==='string'&&p.ipa.trim()&&
+    typeof p.sound?.audio==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(p.sound.audio)&&
+    !/\b(?:British|Brit|UK)\b/i.test([p.l,p.l2].filter(x=>typeof x==='string').join(' ')))
+    .map(p=>({ipa:p.ipa,audioId:p.sound.audio,label:[p.l,p.l2].filter(x=>typeof x==='string').join(' ')}));
+}
+function entrySenses(entry,overridePronunciations) {
+    const candidates=[];
+    const pronunciations=overridePronunciations??pronunciationsFor(entry.hwi?.prs);
+    const walk=(value,path,inheritedPronunciations)=>{
       if(!Array.isArray(value))return;
       if(value[0]==='sense'&&value[1]&&typeof value[1]==='object'){
         const sense=value[1],dt=Array.isArray(sense.dt)?sense.dt:[];
-        const definition=dt.filter(x=>x[0]==='text').map(x=>plain(x[1])).join(' ');
-        const examples=dt.filter(x=>x[0]==='vis'&&Array.isArray(x[1])).flatMap(x=>x[1]).map(x=>plain(x.t)).filter(Boolean);
+        // Inflections must use only that written form's recordings, never the lemma's.
+        const localPronunciations=overridePronunciations??
+          (Object.hasOwn(sense,'prs')?pronunciationsFor(sense.prs):inheritedPronunciations);
+        const definition=dt.filter(x=>Array.isArray(x)&&x[0]==='text').map(x=>plain(x[1])).filter(Boolean).join(' ');
+        const examples=dt.filter(x=>Array.isArray(x)&&x[0]==='vis'&&Array.isArray(x[1]))
+          .flatMap(x=>x[1]).map(x=>plain(x?.t)).filter(Boolean);
         const senseId=entry.meta.id+'#'+(typeof sense.sn==='string'?sense.sn:'path:'+path.join('.'));
-        if(definition)candidates.push({entryId:entry.meta.id,senseId,definition,examples,pronunciations});
-        if(sense.sdsense)walk(['sense',sense.sdsense],[...path,'sdsense']);
+        if(definition)candidates.push({entryId:entry.meta.id,senseId,definition,examples,
+          pronunciations:localPronunciations,headword:writtenForm(entry.hwi?.hw),
+          partOfSpeech:typeof entry.fl==='string'?entry.fl:''});
+        if(sense.sdsense)walk(['sense',sense.sdsense],[...path,'sdsense'],localPronunciations);
         return;
       }
-      value.forEach((x,i)=>walk(x,[...path,i]));
+      value.forEach((x,i)=>walk(x,[...path,i],inheritedPronunciations));
     };
-    for(let i=0;i<(entry.def||[]).length;i++)walk(entry.def[i].sseq,[i]);
+    array(entry.def).forEach((definition,i)=>walk(definition?.sseq,[i],pronunciations));
+    return candidates;
+}
+export function candidatesFor(raw,normalizedForm) {
+  const candidates=[];
+  for(const entry of array(raw)){
+    if(!entry||typeof entry!=='object'||typeof entry.meta?.id!=='string')continue;
+    const headword=writtenForm(entry.hwi?.hw);
+    if(!headword||norm(headword)!==normalizedForm)continue;
+    candidates.push(...entrySenses(entry));
   }
   return candidates;
+}
+// Operator/local inspection only. Never returns checked content or bypasses review.
+// meta.stems can contain unrelated phrases, so it is not proof of a matching sense.
+export function inspectDictionaryResponse(raw,word) {
+  if(typeof word!=='string'||word.length>500||!/^[a-zA-Z]+(?:[ '\-’][a-zA-Z]+)*$/.test(norm(word)))
+    throw Error('INVALID_WORD');
+  if(!Array.isArray(raw))throw Error('INVALID_DICTIONARY_RESPONSE');
+  const normalizedForm=norm(word);
+  let candidates=candidatesFor(raw,normalizedForm).map(c=>({...c,matchKind:'exact',matchedForm:normalizedForm}));
+  if(!candidates.length){
+    for(const entry of raw){
+      if(!entry||typeof entry!=='object'||typeof entry.meta?.id!=='string'||!writtenForm(entry.hwi?.hw))continue;
+      array(entry.ins).forEach((inflection,index)=>{
+        if(norm(writtenForm(inflection?.if))!==normalizedForm)return;
+        candidates.push(...entrySenses(entry,pronunciationsFor(inflection.prs)).map(c=>({...c,
+          matchKind:'inflection',matchedForm:normalizedForm,matchEvidence:`ins[${index}].if`})));
+      });
+    }
+  }
+  candidates=candidates.map(c=>({...c,audioStatus:c.pronunciations.length?'candidate':'missing',
+    pronunciations:c.pronunciations.map(p=>({...p,accent:'US',url:audioUrl(p.audioId)}))}));
+  return {schema:1,normalizedForm,provider:'merriam-webster/learners',
+    status:candidates.length?'candidates':'not_found',checked:false,candidates};
 }
 export function assembleReviewedContent(candidate,record) {
   const pronunciation=candidate.pronunciations.find(p=>p.audioId===record.audioId);

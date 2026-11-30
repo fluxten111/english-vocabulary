@@ -1,0 +1,292 @@
+{
+  "schema": 1,
+  "kind": "q3b-evaluation-inputs-not-teaching-content",
+  "createdDate": "2026-11-09",
+  "sampleLimitIsProductWhitelist": false,
+  "words": [
+    {
+      "id": "W01",
+      "input": "apple",
+      "targetSenseHint": "水果",
+      "focus": "旧功能对照",
+      "legacyControl": true,
+      "status": "not_run"
+    },
+    {
+      "id": "W02",
+      "input": "book",
+      "targetSenseHint": "供阅读的书",
+      "focus": "旧功能对照",
+      "legacyControl": true,
+      "status": "not_run"
+    },
+    {
+      "id": "W03",
+      "input": "pear",
+      "targetSenseHint": "梨（水果）",
+      "focus": "旧功能对照",
+      "legacyControl": true,
+      "status": "not_run"
+    },
+    {
+      "id": "W04",
+      "input": "ice",
+      "targetSenseHint": "水结成的冰",
+      "focus": "用户报告无法学习的新词",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W05",
+      "input": "you",
+      "targetSenseHint": "指代听话者",
+      "focus": "代词，不能强行配物品图",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W06",
+      "input": "crystal",
+      "targetSenseHint": "晶体",
+      "focus": "用户需求中的代表词",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W07",
+      "input": "run",
+      "targetSenseHint": "人或动物跑动",
+      "focus": "多词义动词",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W08",
+      "input": "phonic",
+      "targetSenseHint": "与语音有关的形容词候选，须查证词条",
+      "focus": "可能无录音或词典未收录",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W09",
+      "input": "bank",
+      "targetSenseHint": "金融机构",
+      "focus": "隔离河岸义",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W10",
+      "input": "light",
+      "targetSenseHint": "可见光",
+      "focus": "隔离轻的等词义",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W11",
+      "input": "watch",
+      "targetSenseHint": "观看",
+      "focus": "隔离手表义",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W12",
+      "input": "record",
+      "targetSenseHint": "记录（动词）",
+      "focus": "名动读音差异",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W13",
+      "input": "lead",
+      "targetSenseHint": "铅（金属）",
+      "focus": "异读同形词",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W14",
+      "input": "read",
+      "targetSenseHint": "阅读（现在时）",
+      "focus": "过去时读音不得混用",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W15",
+      "input": "well-known",
+      "targetSenseHint": "知名的",
+      "focus": "连字符整体保留",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W16",
+      "input": "ice cream",
+      "targetSenseHint": "冰淇淋",
+      "focus": "短语整体保留",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W17",
+      "input": "look after",
+      "targetSenseHint": "照料",
+      "focus": "动词短语，允许词典无法给整段录音",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W18",
+      "input": "quiet",
+      "targetSenseHint": "安静的",
+      "focus": "状态与情境",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W19",
+      "input": "rough",
+      "targetSenseHint": "表面粗糙的",
+      "focus": "触感与词义",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W20",
+      "input": "empty",
+      "targetSenseHint": "里面没有东西的",
+      "focus": "状态对比",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W21",
+      "input": "borrow",
+      "targetSenseHint": "向别人借入",
+      "focus": "与lend方向区别",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W22",
+      "input": "lend",
+      "targetSenseHint": "借给别人",
+      "focus": "与borrow方向区别",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W23",
+      "input": "advice",
+      "targetSenseHint": "建议",
+      "focus": "不可数名词",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W24",
+      "input": "information",
+      "targetSenseHint": "信息",
+      "focus": "不可数名词",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W25",
+      "input": "water",
+      "targetSenseHint": "水",
+      "focus": "物质名词",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W26",
+      "input": "happiness",
+      "targetSenseHint": "幸福的状态",
+      "focus": "抽象名词",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W27",
+      "input": "although",
+      "targetSenseHint": "虽然",
+      "focus": "连接词与真实用法",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W28",
+      "input": "quickly",
+      "targetSenseHint": "快速地",
+      "focus": "副词",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W29",
+      "input": "child",
+      "targetSenseHint": "儿童",
+      "focus": "不规则复数",
+      "legacyControl": false,
+      "status": "not_run"
+    },
+    {
+      "id": "W30",
+      "input": "went",
+      "targetSenseHint": "go的过去式",
+      "focus": "词形与词典原形关联",
+      "legacyControl": false,
+      "status": "not_run"
+    }
+  ],
+  "inputChecks": [
+    {
+      "raw": "pear     ice",
+      "expected": [
+        "pear ice"
+      ],
+      "note": "归一空格，保留歧义项，不静默猜拆"
+    },
+    {
+      "raw": "pear。ice",
+      "expected": [
+        "pear",
+        "ice"
+      ]
+    },
+    {
+      "raw": "bear、ice",
+      "expected": [
+        "bear",
+        "ice"
+      ]
+    },
+    {
+      "raw": "ice cream, well-known",
+      "expected": [
+        "ice cream",
+        "well-known"
+      ]
+    }
+  ],
+  "negativeInputs": [
+    {
+      "input": "youuu",
+      "expected": "格式可通过但词典查不到时明确提示，不自动改成you，不标为教学ready"
+    },
+    {
+      "input": "inalid123",
+      "expected": "格式错误，原输入保留"
+    },
+    {
+      "input": "",
+      "expected": "不创建空批次"
+    }
+  ]
+}
