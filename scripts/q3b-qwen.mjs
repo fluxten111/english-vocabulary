@@ -61,7 +61,7 @@ function validateLesson(value,word){
   return value;
 }
 
-export async function generateSample(input,{config,approved=false,reserve,fetcher=fetch}={}) {
+export async function generateSample(input,{config,approved=false,reserve,fetcher=fetch,signal}={}) {
   if(!approved)throw Error('PAID_CALL_NOT_APPROVED');
   if(!config||!validText(config.apiKey,512)||/[\s]/.test(config.apiKey))throw Error('QWEN_KEY_REQUIRED');
   if(config.model!==SAMPLE_MODEL)throw Error('UNAPPROVED_MODEL');
@@ -82,7 +82,9 @@ export async function generateSample(input,{config,approved=false,reserve,fetche
   const messages=[{role:'system',content:system},{role:'user',content:JSON.stringify({word:input.word,targetSenseHint:input.targetSenseHint,dictionaryContext})}];
   const bytes=Buffer.byteLength(JSON.stringify(messages),'utf8');
   if(bytes>12000||costFor(bytes+1024,MAX_OUTPUT_TOKENS)>RESERVATION_CNY)throw Error('SAMPLE_TOO_LARGE');
+  if(signal?.aborted)throw Error('CANCELLED');
   await reserve(RESERVATION_CNY); // Persist before network; failed requests remain reserved.
+  if(signal?.aborted)throw Error('CANCELLED'); // Do not cancel a request after it has been sent: preserve known usage.
   let response;
   try{response=await fetcher(base.href.replace(/\/$/,'')+'/chat/completions',{
     method:'POST',redirect:'error',signal:AbortSignal.timeout(45000),

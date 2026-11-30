@@ -17,12 +17,12 @@ async function signingKeys(directory){
  if(!await crypto.subtle.verify('Ed25519',publicKey,await crypto.subtle.sign('Ed25519',privateKey,probe),probe))throw Error('INVALID_SIGNING_KEY');
  return {privateKey,publicKey:data.publicKey};
 }
-export async function createOnlineRuntime({directory,origin,config,inspect,admissionApproved=false,fetcher=fetch}){
+export async function createOnlineRuntime({directory,origin,config,inspect,admissionApproved=false,legacyReconciliation,fetcher=fetch}){
  if(admissionApproved!==true)throw Error('ADMISSION_POLICY_REQUIRED');
- const keys=await signingKeys(directory),gate=createPaidGate(directory),store=createLessonStore(join(directory,'online-lessons.json'));
+ const keys=await signingKeys(directory),gate=createPaidGate(directory,{legacyReconciliation}),store=createLessonStore(join(directory,'online-lessons.json'));
  const service=createLessonService({store,inspect,policyVersion:'independent-ai-A-20261130.2',
-  generate:input=>gate.run('generate',reserve=>generateSample(input,{config,approved:true,reserve,fetcher})),
-  review:input=>gate.run('review',reserve=>reviewGeneratedSample(input,{config,approved:true,reserve,fetcher}))});
+  generate:(input,{signal}={})=>gate.run('generate',reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal}),{signal}),
+  review:(input,{signal}={})=>gate.run('review',reserve=>reviewGeneratedSample(input,{config,approved:true,reserve,fetcher,signal}),{signal})});
  return {publicKey:keys.publicKey,handler:createLessonHandler({origin,service,seal:result=>sealMaterial(result,keys.privateKey,keys.publicKey)})};
 }
 

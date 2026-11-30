@@ -91,10 +91,17 @@ suite does not prove dictionary access, real sound playback or lesson quality.
   examples, collocations, forms and distinctions remain optional, grouped disclosure.
   Reference the supplied reading hierarchy without importing images or invented exam
   frequency. Other stages retain their existing hiding and pronunciation behavior.
+  Older immutable reviewed lessons keep their existing examples (13 have no example
+  translation); their word translation is shown by default. Do not invent review evidence
+  or alter old material digests merely to fill optional legacy fields.
 - Local online runtime owns private keys, independent reviews, immutable lesson cache,
   and the original task-wide budget ledger. Serialize charged calls and reserve before
   network. Failed/missing-usage/interrupted calls fail closed across restart; no implicit
   retry, ledger reset or model fallback. Cancellation cannot initiate a new paid review.
+  The online gate shares the original sample runner's run.lock and checks its run-state.
+  An explicitly authorized recovery may identify one exact old blocked-state file by
+  SHA-256 and retain its unknown-charge reservation; it never authorizes running,
+  modified, future or online blocked states. Recovery evidence stays private.
 - Browser receives a public verification key and signed content, never provider/private
   signing keys or raw provider responses. Runtime is loopback-only with exact Origin
   checks. Production query flags remain off; this runtime does not activate official

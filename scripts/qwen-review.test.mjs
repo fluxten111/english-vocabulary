@@ -15,4 +15,7 @@ test('unapproved models/endpoints never fetch; rejection and uncertainty never a
 test('approval with unresolved issues or malformed verdict is not accepted',async()=>{
  await assert.rejects(()=>reviewGeneratedSample(input,{config,approved:true,reserve:async()=>{},fetcher:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({verdict:'approved',issues:[{field:'word',reasonZh:'错误',suggestionZh:'修改'}]})}}]})}),/INVALID_REVIEW/);
 });
+test('review cancellation during reservation prevents a network request',async()=>{
+ const c=new AbortController();await assert.rejects(()=>reviewGeneratedSample(input,{config,approved:true,signal:c.signal,reserve:async()=>c.abort(),fetcher:()=>assert.fail('must not fetch')}),/CANCELLED/);
+});
 

@@ -5,6 +5,9 @@ import * as sample from './q3b-qwen.mjs';
 const config={apiKey:'SYNTHETIC-KEY',baseUrl:'https://testworkspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
   model:'qwen3.7-flash-2026-07-15'};
 const input={word:'ice',targetSenseHint:'水结成的冰'};
+test('generation cancellation during reservation prevents a network request',async()=>{
+ const c=new AbortController();await assert.rejects(()=>sample.generateSample(input,{config,approved:true,signal:c.signal,reserve:async()=>c.abort(),fetcher:()=>assert.fail('must not fetch')}),/CANCELLED/);
+});
 const lesson={status:'candidate',reasonZh:'',word:'ice',targetSense:'frozen water',partOfSpeech:'noun',
   cueEn:'Frozen water.',definitionEn:'Water that has frozen.',definitionZh:'冰。',
   examples:[{en:'The ice melted.',zh:'冰融化了。'},{en:'Put ice in the glass.',zh:'在杯子里放冰。'},

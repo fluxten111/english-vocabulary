@@ -38,4 +38,13 @@ test('a cancelled client saves the completed draft but never starts another paid
  while(!finish)await new Promise(setImmediate);controller.abort();finish(generated);await rejected;assert.equal(reviews,0);
  assert.equal((await createLessonService(options).lookup('ice')).status,'ready');assert.equal(generations,1);assert.equal(reviews,1);
 }));
+test('cancellation during dictionary lookup or cached draft acquisition never starts generation',()=>fixture(async store=>{
+ for(const boundary of ['inspect','draft']){
+  const controller=new AbortController();let generations=0;
+  const options={store:boundary==='draft'?{...store,getOrCreate:async(id,create)=>{controller.abort();return store.getOrCreate(id,create);}}:store,policyVersion:'cancel-'+boundary,
+   inspect:async()=>{if(boundary==='inspect')controller.abort();return {candidates:[candidate]};},
+   generate:async()=>{generations++;return generated;},review:()=>assert.fail('must not review')};
+  await assert.rejects(()=>createLessonService(options).lookup('ice',{signal:controller.signal}),/CANCELLED/);assert.equal(generations,0);
+ }
+}));
 

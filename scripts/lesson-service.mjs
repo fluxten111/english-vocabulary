@@ -11,6 +11,7 @@ export function createLessonService({inspect,generate,review,store,policyVersion
  async function prepare(word,signal){
   const live=()=>{if(signal?.aborted)throw Error('CANCELLED');};live();
   const raw=await inspect(word);
+  live();
   const candidates=(raw?.candidates||[]).filter(c=>(norm(c.headword||'')===word||c.matchedForm===word)&&c.definition&&c.partOfSpeech);
   if(!candidates.length)return {status:'not_found',reason:'词典未找到匹配词条，请检查拼写。'};
   const candidate=candidates.find(c=>c.pronunciations?.some(p=>p.accent==='US'&&p.ipa&&p.audioId&&p.url===audioUrl(p.audioId)));
@@ -22,14 +23,14 @@ export function createLessonService({inspect,generate,review,store,policyVersion
    await checkReviewedContent({normalized:word},existing.value.content,[existing.value.record]);
    return structuredClone(existing.value);
   }
-  const draft=await prepareLesson(word,candidate.definition,{candidate,store,generate});
+  const draft=await prepareLesson(word,candidate.definition,{candidate,store,generate:input=>{live();return generate(input,{signal});}});
   live();
   const generated=draft.value.generated;
   if(generated.status!=='review_required')return {status:'review_required',reason:'生成内容未通过质量检查，保留词表，未进入学习。'};
   let rejected;
   try{const row=await store.getOrCreate(identity,async()=>{
    live();
-   const decision=await review({word,candidate,generated});
+   const decision=await review({word,candidate,generated},{signal});
    if(!decision?.approved){rejected=decision||{approved:false};throw Error('REVIEW_REQUIRED');}
    const pronunciation=candidate.pronunciations.find(p=>p.accent==='US'&&p.ipa&&p.url===audioUrl(p.audioId));
    const compiled=await compileReviewedMaterial(word,candidate,generated,{...decision,audioId:pronunciation.audioId});

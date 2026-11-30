@@ -1,9 +1,28 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,rm,readFile} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createPaidGate} from './paid-gate.mjs';
+import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createHash} from 'node:crypto';import {createPaidGate} from './paid-gate.mjs';
 async function fixture(fn){const d=await mkdtemp(join(tmpdir(),'paid-gate-'));try{await fn(d);}finally{await rm(d,{recursive:true,force:true});}}
 test('new online calls preserve the shared ledger and account for generation plus review',()=>fixture(async d=>{
  const g=createPaidGate(d);for(const kind of ['generate','review'])await g.run(kind,async reserve=>{await reserve(0.01);return {usage:{costCny:0.001}};});
  const b=JSON.parse(await readFile(join(d,'budget.json'),'utf8'));assert.equal(b.reservations.length,2);assert.equal(b.reservedCny,0.02);
  const s=JSON.parse(await readFile(join(d,'online-paygate.json'),'utf8'));assert.equal(s.status,'idle');assert.equal(s.attempts.length,2);
+}));
+test('legacy blocked/running state and shared run lock prevent switching paid entrypoints',()=>fixture(async d=>{
+ let calls=0;const call=async reserve=>{calls++;await reserve(0.01);return {usage:{costCny:0.001}};};
+ for(const status of ['blocked','running']){await writeFile(join(d,'run-state.json'),JSON.stringify({schema:1,task:'v012-20261130',status,results:[]}));await assert.rejects(()=>createPaidGate(d).run('generate',call),/GENERATION_BLOCKED/);}
+ assert.equal(calls,0);await rm(join(d,'run-state.json'));await writeFile(join(d,'run.lock'),'TEST');
+ await assert.rejects(()=>createPaidGate(d).run('generate',call),/GENERATION_BLOCKED/);assert.equal(calls,0);
+}));
+test('explicit reconciliation applies only to its exact old blocked state and retains reservations',()=>fixture(async d=>{
+ const text=JSON.stringify({schema:1,task:'v012-20261130',status:'blocked',results:[]});await writeFile(join(d,'run-state.json'),text);
+ const legacyReconciliation={stateDigest:createHash('sha256').update(text).digest('hex'),authorization:'TEST explicit recovery; prior reservation retained'};
+ await createPaidGate(d,{legacyReconciliation}).run('generate',async reserve=>{await reserve(0.01);return {usage:{costCny:0.001}};});
+ await writeFile(join(d,'run-state.json'),text+' ');await assert.rejects(()=>createPaidGate(d,{legacyReconciliation}).run('generate',()=>assert.fail('changed state')),/GENERATION_BLOCKED/);
+ assert.equal(JSON.parse(await readFile(join(d,'budget.json'))).reservedCny,0.01);
+}));
+test('cancelled queued call never runs or reserves and does not block later calls',()=>fixture(async d=>{
+ const g=createPaidGate(d);let release;const first=g.run('generate',async reserve=>{await reserve(0.01);return new Promise(resolve=>release=()=>resolve({usage:{costCny:0.001}}));});
+ while(!release)await new Promise(setImmediate);const c=new AbortController();const second=g.run('review',()=>assert.fail('cancelled call'),{signal:c.signal});const rejected=assert.rejects(second,/CANCELLED/);c.abort();release();await first;await rejected;
+ assert.equal(JSON.parse(await readFile(join(d,'budget.json'))).reservations.length,1);
+ await g.run('review',async reserve=>{await reserve(0.01);return {usage:{costCny:0.001}};});
 }));
 test('failure or unknown usage blocks subsequent and restarted calls before fetch; no budget reset',()=>fixture(async d=>{
  let calls=0;const g=createPaidGate(d);await assert.rejects(()=>g.run('generate',async reserve=>{await reserve(0.01);calls++;return {usage:null};}),/GENERATION_BLOCKED/);

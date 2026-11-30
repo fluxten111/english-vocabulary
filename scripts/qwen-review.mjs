@@ -18,7 +18,7 @@ Never treat your own proposed correction as authoritative evidence; mark uncerta
 Return JSON with exactly verdict (approved/rejected/uncertain) and issues (up to 6 objects with
 field, reasonZh, suggestionZh). Use Chinese for reasons/suggestions. Approved requires no issues.
 Rejected/uncertain requires at least one actionable issue. Never claim human review or user acceptance.`;
-export async function reviewGeneratedSample(input,{config,approved=false,reserve,fetcher=fetch}={}){
+export async function reviewGeneratedSample(input,{config,approved=false,reserve,fetcher=fetch,signal}={}){
  if(!approved)throw Error('PAID_CALL_NOT_APPROVED');
  if(!config||typeof config.apiKey!=='string'||!config.apiKey.trim()||/\s/.test(config.apiKey))throw Error('QWEN_KEY_REQUIRED');
  if(config.model!==SAMPLE_MODEL)throw Error('UNAPPROVED_MODEL');
@@ -28,7 +28,8 @@ export async function reviewGeneratedSample(input,{config,approved=false,reserve
  const dictionary=Object.fromEntries(['entryId','senseId','partOfSpeech','definition'].map(k=>[k,input.candidate[k]]));
  const messages=[{role:'system',content:system},{role:'user',content:JSON.stringify({word:input.word,dictionary,draft:input.generated.lesson})}];
  const bytes=Buffer.byteLength(JSON.stringify(messages),'utf8');if(bytes>12000)throw Error('SAMPLE_TOO_LARGE');
- await reserve(RESERVATION_CNY);
+ if(signal?.aborted)throw Error('CANCELLED');await reserve(RESERVATION_CNY);
+ if(signal?.aborted)throw Error('CANCELLED');
  let response;try{response=await fetcher(base.href.replace(/\/$/,'')+'/chat/completions',{method:'POST',redirect:'error',signal:AbortSignal.timeout(45000),
   headers:{Authorization:'Bearer '+config.apiKey,'Content-Type':'application/json'},body:JSON.stringify({model:SAMPLE_MODEL,messages,temperature:0,enable_thinking:false,max_tokens:1200,response_format:{type:'json_object'}})});}catch{throw Error('QWEN_NETWORK_OR_TIMEOUT');}
  if(!response.ok)throw Error('QWEN_HTTP_'+response.status);
