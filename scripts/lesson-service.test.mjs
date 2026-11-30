@@ -31,4 +31,11 @@ test('restored ready-only cache from the previous service is usable even when ge
  backup.entries=Object.fromEntries(Object.entries(backup.entries).filter(([,row])=>row.identity.version.startsWith('admission-')));
  await fixture(async restored=>{await restored.restore(backup);const result=await createLessonService({...options,store:restored,generate:()=>assert.fail('ready cache must not regenerate'),review:()=>assert.fail('ready cache must not review again')}).lookup('ice');assert.deepEqual(result,original);});
 }));
+test('a cancelled client saves the completed draft but never starts another paid review',()=>fixture(async store=>{
+ let finish,reviews=0,generations=0;const controller=new AbortController();
+ const options={store,policyVersion:'test-cancel',inspect:async()=>({candidates:[candidate]}),generate:async()=>{generations++;return new Promise(resolve=>finish=resolve);},review:async()=>{reviews++;return {approved:true,reviewedBy:'TEST',reviewedAt:'2026-11-30T10:00:00Z',evidence:'TEST'};}};
+ const job=createLessonService(options).lookup('ice',{signal:controller.signal});const rejected=assert.rejects(job,/CANCELLED/);
+ while(!finish)await new Promise(setImmediate);controller.abort();finish(generated);await rejected;assert.equal(reviews,0);
+ assert.equal((await createLessonService(options).lookup('ice')).status,'ready');assert.equal(generations,1);assert.equal(reviews,1);
+}));
 

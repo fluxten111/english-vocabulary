@@ -14,7 +14,7 @@ export function createLessonHandler({origin,service,seal,authorize}){
   }catch{return send({code:'INVALID_REQUEST'},400);}
   const envelope={schema:1,requestId:body.requestId,wordId:body.wordId,normalizedForm:norm(body.word),provider:'merriam-webster/learners'};
   try{
-   const result=await service.lookup(body.word);
+   const result=await service.lookup(body.word,{signal:request.signal});
    if(result.status==='ready')return send({...envelope,status:'ready',content:await seal(result)});
    return send({...envelope,status:result.status==='not_found'?'not_found':'review_required'});
   }catch(error){const exhausted=['BUDGET_EXHAUSTED','GENERATION_BLOCKED'].includes(error.message);return send({code:exhausted?'QUOTA':'LOOKUP_FAILED'},exhausted?429:503);}

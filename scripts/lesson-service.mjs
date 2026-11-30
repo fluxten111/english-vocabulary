@@ -8,7 +8,8 @@ import {compileReviewedMaterial} from './lesson-material.mjs';
 export function createLessonService({inspect,generate,review,store,policyVersion}){
  if(![inspect,generate,review].every(x=>typeof x==='function')||!store||typeof policyVersion!=='string'||!policyVersion.trim())throw Error('ADMISSION_POLICY_REQUIRED');
  const pending=new Map();let queue=Promise.resolve();
- async function prepare(word){
+ async function prepare(word,signal){
+  const live=()=>{if(signal?.aborted)throw Error('CANCELLED');};live();
   const raw=await inspect(word);
   const candidates=(raw?.candidates||[]).filter(c=>(norm(c.headword||'')===word||c.matchedForm===word)&&c.definition&&c.partOfSpeech);
   if(!candidates.length)return {status:'not_found',reason:'词典未找到匹配词条，请检查拼写。'};
@@ -22,15 +23,18 @@ export function createLessonService({inspect,generate,review,store,policyVersion
    return structuredClone(existing.value);
   }
   const draft=await prepareLesson(word,candidate.definition,{candidate,store,generate});
+  live();
   const generated=draft.value.generated;
   if(generated.status!=='review_required')return {status:'review_required',reason:'生成内容未通过质量检查，保留词表，未进入学习。'};
   let rejected;
   try{const row=await store.getOrCreate(identity,async()=>{
+   live();
    const decision=await review({word,candidate,generated});
    if(!decision?.approved){rejected=decision||{approved:false};throw Error('REVIEW_REQUIRED');}
    const pronunciation=candidate.pronunciations.find(p=>p.accent==='US'&&p.ipa&&p.url===audioUrl(p.audioId));
    const compiled=await compileReviewedMaterial(word,candidate,generated,{...decision,audioId:pronunciation.audioId});
-   return {status:'ready',...compiled};
+   if(decision.method==='ai')compiled.record.method='ai';
+   return {status:'ready',...compiled,reviewEvidence:decision};
   });
   if(row.value.status==='ready')await checkReviewedContent({normalized:word},row.value.content,[row.value.record]);
   return structuredClone(row.value);
@@ -40,10 +44,10 @@ export function createLessonService({inspect,generate,review,store,policyVersion
    return {status:'review_required',reason:'生成讲解仍需核对，未作为合格教材使用。'};
   }
  }
- function lookup(input){
+ function lookup(input,{signal}={}){
   if(typeof input!=='string'||input.length>100||!/^[a-zA-Z]+(?:[ '\-’][a-zA-Z]+)*$/.test(norm(input)))return Promise.reject(Error('INVALID_WORD'));
   const word=norm(input);if(pending.has(word))return pending.get(word);
-  const job=queue.then(()=>prepare(word)).finally(()=>pending.delete(word));queue=job.catch(()=>{});pending.set(word,job);return job;
+  const job=queue.then(()=>prepare(word,signal)).finally(()=>pending.delete(word));queue=job.catch(()=>{});pending.set(word,job);return job;
  }
  return {lookup};
 }

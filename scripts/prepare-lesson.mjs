@@ -4,7 +4,7 @@ export async function prepareLesson(word,hint,{generate,candidate,store}){
     (candidate.matchedForm&&candidate.matchedForm!==norm(word))||
     !candidate.pronunciations?.some(p=>p.accent==='US'&&p.ipa&&p.audioId)||!candidate.definition)throw Error('DICTIONARY_MATERIAL_REQUIRED');
   const fingerprint=await contentDigest({entryId:candidate.entryId,senseId:candidate.senseId,definition:candidate.definition,pronunciations:candidate.pronunciations});
-  const identity={word:norm(word),senseId:candidate.senseId,accent:'US',difficulty:'basic',version:'qwen-20261130.2-'+fingerprint};
+  const identity={word:norm(word),senseId:candidate.senseId,accent:'US',difficulty:'basic',version:'qwen-20261130.3-'+fingerprint};
   const dictionaryContext=Object.fromEntries(['entryId','senseId','partOfSpeech','definition'].map(k=>[k,candidate[k]]));
   return store.getOrCreate(identity,async()=>({candidate,generated:await generate({word,targetSenseHint:hint,dictionaryContext})}));
 }

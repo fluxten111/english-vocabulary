@@ -250,18 +250,17 @@ test('空句不能被保存按钮隐式当成跳过；主动跳过才记录独�
  const event=t.state().events.at(-1);assert.equal(event.skipped,true);assert.equal(event.exerciseType,'independent');assert.equal(event.feedback,'not_evaluated');
 });
 
-test('中文可重复显隐，只有一份段落，不重绘页面或改变位置',async()=>{
- const t=await setup({phase:'teach'});const reveal=t.button('显示中文');
- const translation=t.element(n=>n.id==='lessonTranslation');const writes=t.rootWrites;
- assert.equal(translation.hidden,true);reveal.onclick();assert.equal(translation.hidden,false);
- assert.equal(reveal.textContent,'隐藏中文');assert.equal(t.state().events.at(-1).type,'chinese');
- reveal.onclick();assert.equal(translation.hidden,true);reveal.onclick();
- assert.equal(translation.hidden,false);assert.equal(t.rootWrites,writes);
+test('讲解页中文默认可见，无显隐按钮，也不伪记主动查看中文事件',async()=>{
+ const t=await setup({phase:'teach'});const translation=t.element(n=>n.id==='lessonTranslation');
+ assert.equal(translation.hidden,false);assert.equal(translation.textContent,'测试含义');
+ assert.equal(t.button('显示中文'),undefined);assert.equal(t.button('隐藏中文'),undefined);
+ assert.equal(t.state().events.some(e=>e.type==='chinese'),false);
  assert.equal(t.state().sessions[0].phase,'teach');assert.equal(t.state().sessions[0].index,0);
 });
-test('中文查看保存失败时不假装展开，不写成功历史',async()=>{
+test('讲解中文可见但保存失败仍不推进或写成功历史',async()=>{
  const t=await setup({phase:'teach'});t.run("localStorage.setItem=()=>{throw Error('full')}");
- t.button('显示中文').onclick();assert.equal(t.element(n=>n.id==='lessonTranslation').hidden,true);
+ t.button('下一步').onclick();assert.equal(t.element(n=>n.id==='lessonTranslation').hidden,false);
+ assert.equal(t.state().sessions[0].index,0);
  assert.equal(t.state().events.length,0);assert.match(t.nodes.get('#error').textContent,/没有完成/);
 });
 test('造句保存后移除空输入区，原句事件与继续路径保留',async()=>{
@@ -371,9 +370,9 @@ test('Q2：十三词声音中文正文仅含词义，来源另可查且原数据
  }
 });
 test('Q2：十三词教学中文仅含词义，折叠来源保留中文出处',async()=>{
- for(const [form,want]of translations){const t=await setup({phase:'teach',lessonForm:form});t.button('显示中文').onclick();assert.equal(t.element(n=>n.id==='lessonTranslation').textContent,want);
+ for(const [form,want]of translations){const t=await setup({phase:'teach',lessonForm:form});assert.equal(t.element(n=>n.id==='lessonTranslation').textContent,want);assert.equal(t.element(n=>n.id==='lessonTranslation').hidden,false);
   const source=lessonMarkup(t).match(/<details class="lesson-sources">([\s\S]*?)<\/details>/)?.[1];assert(source);assert(source.includes('中文：词间编写'));
-  t.button('隐藏中文').onclick();assert.equal(t.element(n=>n.id==='lessonTranslation').hidden,true);
+  assert.equal(t.button('显示中文'),undefined);
  }
 });
 test('Q5：提交后结果含播报语义与正确/差异文案，重练身份准确，保存失败不揭晓',async()=>{

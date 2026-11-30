@@ -80,6 +80,7 @@ async function auditStoredContent(){
 }
 const dictionaryLookup=createDictionaryClient(contentConfig,{reviews:reviewedContent,lessons:reviewedLessons});
 const preparer=createPreparer({
+  requestWaitMs:contentConfig.localPreview?60000:15000,
   getBatch:id=>db.batches.find(b=>b.id===id),
   getWords:id=>{const batch=db.batches.find(b=>b.id===id);return batch?batch.wordIds.map(wid=>db.words.find(w=>w.id===wid)):[];},
   usable,lookup:(word,options)=>word.content&&!usable(word)?Promise.resolve({status:'review_required'}):dictionaryLookup(word,options),
@@ -419,6 +420,7 @@ function renderStudy(){
   const meaningImage=$('#meaningImage');if(meaningImage){const owner=currentPosition();meaningImage.onerror=()=>{if(sameAttempt(currentPosition(),owner)){meaningImage.hidden=true;meaningImage.closest?.('.meaning-context')?.classList.add('no-image');meaningImage.closest?.('.meaning-figure')?.insertAdjacentHTML('afterend','<p class="lesson-help">图片暂不可用，可根据下方情境继续。</p>');meaningImage.onerror=null;}};}
   const meta=document.createElement('div');meta.className='lesson-meta';
   meta.innerHTML=`<p class="status lesson-source">${escape(c.audio.source)} · ${c.audio.accent==='US'?'美音':'英音'}</p>`;lesson.append(meta);
+  if(c.serviceProof?.record.method==='ai'){const notice=document.createElement('p');notice.className='content-quality-notice';notice.textContent='AI生成 · 已通过独立AI审核，未人工审核';lesson.append(notice);}
   const audio=document.createElement('div');audio.className='audio-controls';meta.append(audio);
   const content=document.createElement('div');content.className='lesson-content';lesson.append(content);
   const controls=document.createElement('div');controls.className='lesson-controls';lesson.append(controls);
@@ -453,19 +455,14 @@ function renderStudy(){
       pronunciationControls={owner:currentPosition(),choices,help,buttons};paintPronunciation();
     }
   }else if(s.phase==='teach'){
-    content.insertAdjacentHTML('beforeend',`<div class="word-heading"><h3 class="answer" lang="en">${escape(w.surface)}</h3><p class="lesson-ipa">/${escape(c.ipa)}/ <span class="lesson-source">${escape(c.ipaAccent)}</span></p></div><p class="lesson-definition" lang="en">${escape(c.definition)}</p><p class="lesson-example" lang="en">${escape(c.example)}</p>${c.usage?`<p class="lesson-usage"><span class="lesson-label">常见用法</span> ${escape(c.usage)}</p>`:''}<details class="lesson-sources"><summary>内容来源与说明</summary><p class="lesson-source">词性：${escape(c.partOfSpeech||'未提供')}<br>音标：${escape(c.ipaSource)}<br>释义：${escape(c.definitionSource)}<br>例句：${escape(c.exampleSource)}<br>中文：${escape(c.chineseSource||'未提供')}${c.usageSource?'<br>用法：'+escape(c.usageSource):''}<br>音频：${escape(c.audio.license)}</p></details>`);
-    if(c.exampleTranslation)content.insertAdjacentHTML('beforeend',`<p class="lesson-example-translation">${escape(c.exampleTranslation)}</p>`);
-    if(c.details)content.insertAdjacentHTML('beforeend',lessonDetailMarkup(c.details));
+    content.classList.toggle('teaching-overview',true);
+    content.insertAdjacentHTML('beforeend',`<div class="word-heading"><h3 class="answer" lang="en">${escape(w.surface)}</h3><p class="lesson-ipa">/${escape(c.ipa)}/ <span class="lesson-source">${escape(c.ipaAccent)}</span></p></div>${c.partOfSpeech?`<p class="lesson-word-class">${escape(c.partOfSpeech)} · 本次词义</p>`:''}`);
     if(c.chinese&&c.chineseSource){
-      const translation=document.createElement('p');translation.className='translation';translation.id='lessonTranslation';translation.hidden=true;translation.textContent=c.chinese;content.append(translation);
-      const reveal=button('显示中文',()=>{
-        if(translation.hidden&&!update(d=>act(d,active,'chinese')))return;
-        translation.hidden=!translation.hidden;
-        reveal.textContent=translation.hidden?'显示中文':'隐藏中文';
-        reveal.setAttribute('aria-expanded',String(!translation.hidden));
-      },controls,'subtle');
-      reveal.setAttribute('aria-expanded','false');reveal.setAttribute('aria-controls',translation.id);
+      const translation=document.createElement('p');translation.className='translation lesson-translation';translation.id='lessonTranslation';translation.hidden=false;translation.textContent=c.chinese;content.append(translation);
     }else content.append(document.createTextNode('暂无已核对中文释义'));
+    content.insertAdjacentHTML('beforeend',`<p class="lesson-definition" lang="en">${escape(c.definition)}</p><section class="teaching-example"><h4>例句</h4><p class="lesson-example" lang="en">${escape(c.example)}</p>${c.exampleTranslation?`<p class="lesson-example-translation">${escape(c.exampleTranslation)}</p>`:''}</section>${c.usage?`<p class="lesson-usage"><span class="lesson-label">常见搭配</span> ${escape(c.usage)}</p>`:''}`);
+    if(c.details)content.insertAdjacentHTML('beforeend',lessonDetailMarkup(c.details));
+    content.insertAdjacentHTML('beforeend',`<details class="lesson-sources"><summary>内容来源与说明</summary><p class="lesson-source">词性：${escape(c.partOfSpeech||'未提供')}<br>音标：${escape(c.ipaSource)}<br>释义：${escape(c.definitionSource)}<br>例句：${escape(c.exampleSource)}<br>中文：${escape(c.chineseSource||'未提供')}${c.usageSource?'<br>用法：'+escape(c.usageSource):''}<br>音频：${escape(c.audio.license)}</p></details>`);
     button('下一步',()=>perform('next'),controls,'primary');
   }else if(s.phase==='sentence'){
     content.insertAdjacentHTML('beforeend',`<p class="lesson-example" lang="en">${escape(c.example)}</p><p class="lesson-prompt">${escape(c.sentencePrompt||'写一句自己的表达。')}</p>`);

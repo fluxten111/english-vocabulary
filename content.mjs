@@ -130,7 +130,7 @@ function abortable(factory,signal) {
     Promise.resolve().then(factory).then(value => {cleanup();resolve(value);},error => {cleanup();reject(error);});
   });
 }
-export function createPreparer({getBatch,getWords,usable,lookup,commit,publish,
+export function createPreparer({getBatch,getWords,usable,lookup,commit,publish,requestWaitMs=REQUEST_WAIT_MS,
   now = () => Date.now(),setTimer = setTimeout,clearTimer = clearTimeout,makeId = () => crypto.randomUUID()}) {
   const jobs = new Map();
   function snapshot(job) {
@@ -168,7 +168,7 @@ export function createPreparer({getBatch,getWords,usable,lookup,commit,publish,
       const controller=new AbortController();
       const parentAbort=()=>controller.abort(job.controller.signal.reason || cancelled());
       job.controller.signal.addEventListener('abort',parentAbort,{once:true});
-      const remaining=Math.min(REQUEST_WAIT_MS,job.deadlineAt-now());
+      const remaining=Math.min(Math.max(1000,Math.min(60000,requestWaitMs)),job.deadlineAt-now());
       const timer=setTimer(()=>controller.abort(fail('REQUEST_TIMEOUT',messages.REQUEST_TIMEOUT)),Math.max(0,remaining));
       const requestId=makeId();
       try {

@@ -24,6 +24,14 @@ For mass nouns explain quantity with a unit; omit rare plurals unless explicitly
 the supplied dictionary sense. Avoid absolute claims such as "always" for food ingredients or
 regional usage. Prefer an empty optional forms/confusion list to a doubtful or irrelevant claim.
 When dictionaryContext is provided, stay within its partOfSpeech and definition; do not blend senses.
+Use the supplied sense as the factual anchor, but omit dictionary cross-reference labels such as
+compare/opposite and synonym tails. Keep definitionZh concise: begin with the ordinary Chinese
+translation, then a short explanation if needed. Keep explanationZh focused on two practical
+patterns, with concrete examples and accurate limits. Never make a valid alternative construction
+sound incorrect. A preposition can express either location or transport depending on its context.
+Do not add speculative dialect exceptions, geography facts, rarity claims or pronunciation advice;
+the separate dictionary audio/IPA already teaches pronunciation. Prefer empty confusion/forms to
+vague comparisons. All three examples and collocations must use the selected sense and POS.
 cueEn is a short hint that must not contain the target spelling. Mark mnemonics as mnemonics.
 If you cannot support the requested sense, return status uncertain and explain why in reasonZh.
 All generated materials are unreviewed candidates; never return checked or ready.`;

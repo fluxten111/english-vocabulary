@@ -78,3 +78,27 @@ suite does not prove dictionary access, real sound playback or lesson quality.
 - Functional-word definitions nested in provider usage notes must be parsed for inspection (you), nested exact phrasal entries may be found without pretending their base recording speaks the phrase, and repeated local sense numbers must not collide. Legacy public parser/review records remain compatible.
 - AI text is escaped in optional details. Backup validation rejects malformed/oversized details; absent details on old content remain valid. Detail opening must not reveal answers in sound/pronunciation/spelling stages.
 - Mechanical quality checks reject generated phonetics, missing Chinese and duplicate examples, but do not assert semantic accuracy. Editor corrections retain original raw output and must be re-reviewed.
+
+## User-approved continuation A — 2026-11-30
+
+- For directory-external words, use matching dictionary sense/POS and US recording,
+  bounded Flash text generation, program checks, then a separate AI review request.
+  Only approved material can be signed/admitted. Rejected/uncertain stays unavailable.
+  Label admitted AI content as AI-generated and not human-reviewed. AI review is not
+  proof of correctness or human acceptance; preserve drafts and rejection evidence.
+- Teach defaults to the word's Chinese translation plus English definition and paired
+  bilingual example. Remove teach's Chinese visibility toggle. Detailed explanation,
+  examples, collocations, forms and distinctions remain optional, grouped disclosure.
+  Reference the supplied reading hierarchy without importing images or invented exam
+  frequency. Other stages retain their existing hiding and pronunciation behavior.
+- Local online runtime owns private keys, independent reviews, immutable lesson cache,
+  and the original task-wide budget ledger. Serialize charged calls and reserve before
+  network. Failed/missing-usage/interrupted calls fail closed across restart; no implicit
+  retry, ledger reset or model fallback. Cancellation cannot initiate a new paid review.
+- Browser receives a public verification key and signed content, never provider/private
+  signing keys or raw provider responses. Runtime is loopback-only with exact Origin
+  checks. Production query flags remain off; this runtime does not activate official
+  online generation merely by merging. Production hosting/activation remains unverified.
+- Acceptance must include truly new words through the browser, persisted cache reuse,
+  dictionary audio completion, teaching Chinese/details, waiting layout and protected
+  dictation. Mocked CI, preloaded samples and old SHA reviews cannot replace these.
