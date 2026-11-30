@@ -1,0 +1,13 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
+import {createLessonStore} from './lesson-store.mjs';import {prepareLesson} from './prepare-lesson.mjs';
+const candidate={entryId:'ice',senseId:'ice#1',headword:'ice',partOfSpeech:'noun',definition:'frozen water',pronunciations:[{accent:'US',ipa:'aɪs',audioId:'ice00001'}]};
+test('dictionary-bound generation is single flight and reused without a second paid request; changed source is separate',async()=>{
+ const d=await mkdtemp(join(tmpdir(),'prepare-lesson-'));let calls=0;
+ try{const store=createLessonStore(join(d,'cache.json'));const options={store,candidate,generate:async input=>{calls++;assert.equal(input.dictionaryContext.definition,'frozen water');return {status:'review_required',lesson:{word:'ice'}};}};
+ const a=await prepareLesson('ice','冰',options),b=await prepareLesson('ice','冰',options);assert.deepEqual(a,b);assert.equal(calls,1);
+ await prepareLesson('ice','冰',{...options,candidate:{...candidate,definition:'water frozen solid'},generate:async()=>{calls++;return {status:'review_required'};}});assert.equal(calls,2);
+ }finally{await rm(d,{recursive:true,force:true});}
+});
+test('no matching dictionary audio or wrong headword never causes a paid generation',async()=>{
+ for(const c of [{...candidate,headword:'water'},{...candidate,pronunciations:[]}])await assert.rejects(()=>prepareLesson('ice','冰',{candidate:c,generate:()=>assert.fail('must not call')}),/DICTIONARY_MATERIAL_REQUIRED/);
+});

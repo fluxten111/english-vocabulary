@@ -3,6 +3,21 @@ import assert from 'node:assert/strict';
 import * as provider from './dictionary-provider.mjs';
 const {candidatesFor,inspectDictionaryResponse}=provider;
 
+test('inspection reads functional-word definitions inside uns without changing the legacy public parser',()=>{
+  const raw=[{meta:{id:'you'},hwi:{hw:'you',prs:[{ipa:'juː',sound:{audio:'you00001'}}]},fl:'pronoun',def:[{sseq:[[['sense',{sn:'1',dt:[['uns',[[['text','used to address a person'],['vis',[{t:'You are here.'}]]]]]]}]]]}]}];
+  const r=inspectDictionaryResponse(raw,'you');assert.equal(r.status,'candidates');assert.equal(r.candidates[0].definition,'used to address a person');assert.deepEqual(r.candidates[0].examples,['You are here.']);
+  assert.equal(candidatesFor(raw,'you').length,0);
+});
+test('different meanings with repeated sense numbers have unique inspection identifiers',()=>{
+ const raw=[{meta:{id:'ice'},hwi:{hw:'ice'},fl:'noun',def:[{sseq:[[['sense',{sn:'b',dt:[['text','frozen water']]}]],[['sense',{sn:'b',dt:[['text','a dessert']]}]]]}]}];
+ const r=inspectDictionaryResponse(raw,'ice');assert.equal(new Set(r.candidates.map(c=>c.senseId)).size,2);
+});
+test('exact nested phrasal entry is found but never borrows the base word audio',()=>{
+ const raw=[{meta:{id:'look:1'},hwi:{hw:'look',prs:[{ipa:'lʊk',sound:{audio:'look0001'}}]},fl:'verb',dros:[{drp:'look after',gram:'phrasal verb',def:[{sseq:[[['sense',{dt:[['text','to take care of someone']]}]]]}]}]}];
+ const r=inspectDictionaryResponse(raw,'look after');assert.equal(r.status,'candidates');assert.equal(r.candidates[0].headword,'look after');assert.equal(r.candidates[0].audioStatus,'missing');
+ assert.equal(inspectDictionaryResponse(raw,'look before').status,'not_found');
+});
+
 // Synthetic provider-shaped data, not real dictionary content or verified lessons.
 const pronunciation=(ipa,audio)=>({ipa,sound:{audio}});
 const sense=(sn,text,extra={})=>['sense',{sn,dt:[['text',text]],...extra}];

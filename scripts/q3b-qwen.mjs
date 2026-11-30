@@ -1,5 +1,6 @@
 // Server/local-only Q3B sample adapter. It is not imported by the website.
 import {norm} from '../core.mjs';
+import {inspectLessonQuality} from '../lesson-quality.mjs';
 
 export const SAMPLE_MODEL='qwen3.7-flash-2026-07-15';
 export const RESERVATION_CNY=0.01;
@@ -16,6 +17,13 @@ definitionEn, definitionZh, examples (exactly three {en,zh} in different context
 usage (one or more {en,zh}), forms ({form,noteZh}[]), confusion ({word,differenceZh}[]), explanationZh.
 Use simple natural English, matching Chinese translations, useful grammar/collocations and
 appropriate usage limitations. Do not pad with repetitive definitions. Forms/confusion can be empty.
+All fields ending in Zh must be written in Chinese. Explain a usable grammar pattern with its
+meaning, not just list unrelated words. Do NOT write phonetic transcriptions anywhere, including
+explanationZh: the dictionary supplies them separately. Never invent plural senses or word families.
+For mass nouns explain quantity with a unit; omit rare plurals unless explicitly supported by
+the supplied dictionary sense. Avoid absolute claims such as "always" for food ingredients or
+regional usage. Prefer an empty optional forms/confusion list to a doubtful or irrelevant claim.
+When dictionaryContext is provided, stay within its partOfSpeech and definition; do not blend senses.
 cueEn is a short hint that must not contain the target spelling. Mark mnemonics as mnemonics.
 If you cannot support the requested sense, return status uncertain and explain why in reasonZh.
 All generated materials are unreviewed candidates; never return checked or ready.`;
@@ -57,7 +65,13 @@ export async function generateSample(input,{config,approved=false,reserve,fetche
   if(!input||!validText(input.word,100)||!/^[a-zA-Z]+(?:[ '\-’][a-zA-Z]+)*$/.test(norm(input.word))||
     !validText(input.targetSenseHint,500))throw Error('INVALID_SAMPLE_INPUT');
   if(typeof reserve!=='function')throw Error('BUDGET_RESERVATION_REQUIRED');
-  const messages=[{role:'system',content:system},{role:'user',content:JSON.stringify({word:input.word,targetSenseHint:input.targetSenseHint})}];
+  let dictionaryContext;
+  if(input.dictionaryContext!==undefined){
+    const c=input.dictionaryContext;
+    if(!c||!['entryId','senseId','partOfSpeech','definition'].every(k=>validText(c[k],1500)))throw Error('INVALID_DICTIONARY_CONTEXT');
+    dictionaryContext=Object.fromEntries(['entryId','senseId','partOfSpeech','definition'].map(k=>[k,c[k]]));
+  }
+  const messages=[{role:'system',content:system},{role:'user',content:JSON.stringify({word:input.word,targetSenseHint:input.targetSenseHint,dictionaryContext})}];
   const bytes=Buffer.byteLength(JSON.stringify(messages),'utf8');
   if(bytes>12000||costFor(bytes+1024,MAX_OUTPUT_TOKENS)>RESERVATION_CNY)throw Error('SAMPLE_TOO_LARGE');
   await reserve(RESERVATION_CNY); // Persist before network; failed requests remain reserved.
@@ -85,7 +99,8 @@ export async function generateSample(input,{config,approved=false,reserve,fetche
       throw Error('USAGE_EXCEEDS_RESERVATION');
     usage={inputTokens:raw.usage.prompt_tokens,outputTokens:raw.usage.completion_tokens,costCny};
   }
-  return {schema:1,status:lesson.status==='candidate'?'review_required':'uncertain',checked:false,
+  const quality=inspectLessonQuality(lesson);
+  return {schema:1,status:lesson.status==='uncertain'?'uncertain':quality.acceptable?'review_required':'quality_rejected',checked:false,quality,
     model:SAMPLE_MODEL,generatedAt:new Date().toISOString(),target:input,lesson,usage,
     reservationCny:RESERVATION_CNY,rawOutput:raw.choices[0].message.content};
 }

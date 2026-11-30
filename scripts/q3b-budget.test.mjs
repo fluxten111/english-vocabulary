@@ -28,3 +28,17 @@ test('concurrent runs cannot over-reserve; corrupted or locked budget never perm
     await assert.rejects(()=>reserveSampleBudget(dir,'new',0.01),/INVALID_BUDGET_STATE/);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('explicit 60-request authorization preserves old reservations and still enforces one yuan and sixty calls',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'q3b-expanded-'));
+  const authorization={maxRequests:60,approvalId:'user-20261130-v012-60'};
+  try{
+    await reserveSampleBudget(dir,'old',0.01);
+    const first=JSON.parse(await readFile(join(dir,'budget.json'),'utf8')).reservations[0];
+    for(let i=1;i<60;i++)await reserveSampleBudget(dir,'extra-'+i,0.01,authorization);
+    await assert.rejects(()=>reserveSampleBudget(dir,'over',0.01,authorization),/BUDGET_EXHAUSTED/);
+    const after=JSON.parse(await readFile(join(dir,'budget.json'),'utf8'));
+    assert.deepEqual(after.reservations[0],first);assert.equal(after.reservedCny,0.6);assert.equal(after.ceilingCny,1);
+    assert.equal(after.authorization.approvalId,authorization.approvalId);
+  }finally{await rm(dir,{recursive:true,force:true});}
+});

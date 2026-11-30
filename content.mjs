@@ -1,4 +1,4 @@
-import {ready, norm, validateContent} from './core.mjs?v=20261031-rfix-final2';
+import {ready, norm, validateContent} from './core.mjs?v=20261130-v012';
 export const MAX_WAIT_MS = 150000;
 export const REQUEST_WAIT_MS = 15000;
 export class PreparationError extends Error {

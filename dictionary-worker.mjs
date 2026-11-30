@@ -1,6 +1,6 @@
 import {reviewedContent} from './review-catalog.mjs';
 import {norm} from './core.mjs';
-import {reviewedResult} from './dictionary-provider.mjs';
+import {reviewedResult,inspectDictionaryResponse} from './dictionary-provider.mjs';
 const respond=(body,status,origin)=>new Response(JSON.stringify(body),{status,headers:{
   'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',
   'Access-Control-Allow-Origin':origin,'Vary':'Origin',
@@ -19,9 +19,14 @@ export function createWorker({fetcher=fetch,reviews=reviewedContent}={}) {
     const path=new URL(request.url).pathname;
     const configured=!!env.MW_API_KEY&&env.MW_AUTOMATIC_QUERIES_APPROVED==='true'&&env.MW_RETENTION_APPROVED==='true'&&!!env.QUOTA;
     if(path==='/health'&&request.method==='GET')return respond({configured,reviewedWords:reviews.length},200,allowed);
-    if(path!=='/lookup'||request.method!=='POST')return respond({code:'NOT_FOUND'},404,allowed);
+    const inspection=path==='/inspect';
+    if(inspection){
+      if(env.Q3B_INSPECTION_ENABLED!=='true'||!env.Q3B_INSPECTION_TOKEN)return respond({code:'NOT_FOUND'},404,allowed);
+      if(request.headers.get('Authorization')!=='Bearer '+env.Q3B_INSPECTION_TOKEN)return respond({code:'ACCESS_DENIED'},403,allowed);
+    }
+    if((path!=='/lookup'&&!inspection)||request.method!=='POST')return respond({code:'NOT_FOUND'},404,allowed);
     if(!env.MW_API_KEY||!env.QUOTA)return respond({code:'UNCONFIGURED'},503,allowed);
-    if(env.MW_AUTOMATIC_QUERIES_APPROVED!=='true'||env.MW_RETENTION_APPROVED!=='true')
+    if(!inspection&&(env.MW_AUTOMATIC_QUERIES_APPROVED!=='true'||env.MW_RETENTION_APPROVED!=='true'))
       return respond({code:'PERMISSION_REQUIRED'},503,allowed);
     let body;
     try{const text=await request.text();if(text.length>2048)throw Error();body=JSON.parse(text);
@@ -40,7 +45,8 @@ export function createWorker({fetcher=fetch,reviews=reviewedContent}={}) {
       const upstream=await fetcher(url,{signal:controller.signal,headers:{Accept:'application/json'}});
       if(!upstream.ok)return respond({code:upstream.status===429?'QUOTA':'LOOKUP_FAILED'},upstream.status===429?429:502,allowed);
       const text=await upstream.text();if(text.length>1000000)throw Error('oversized');
-      const result=await reviewedResult({raw:JSON.parse(text),wordId:body.wordId,word:body.word,requestId:body.requestId,reviews});
+      const raw=JSON.parse(text);
+      const result=inspection?inspectDictionaryResponse(raw,body.word):await reviewedResult({raw,wordId:body.wordId,word:body.word,requestId:body.requestId,reviews});
       return respond(result,200,allowed);
     }catch{return respond({code:controller.signal.aborted?'REQUEST_TIMEOUT':'LOOKUP_FAILED'},502,allowed);}
     finally{clearTimeout(timer);request.signal.removeEventListener('abort',relay);}

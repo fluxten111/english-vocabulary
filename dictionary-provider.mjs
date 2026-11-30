@@ -20,7 +20,7 @@ function pronunciationsFor(value) {
     !/\b(?:British|Brit|UK)\b/i.test([p.l,p.l2].filter(x=>typeof x==='string').join(' ')))
     .map(p=>({ipa:p.ipa,audioId:p.sound.audio,label:[p.l,p.l2].filter(x=>typeof x==='string').join(' ')}));
 }
-function entrySenses(entry,overridePronunciations) {
+function entrySenses(entry,overridePronunciations,inspection=false) {
     const candidates=[];
     const pronunciations=overridePronunciations??pronunciationsFor(entry.hwi?.prs);
     const walk=(value,path,inheritedPronunciations)=>{
@@ -30,13 +30,19 @@ function entrySenses(entry,overridePronunciations) {
         // Inflections must use only that written form's recordings, never the lemma's.
         const localPronunciations=overridePronunciations??
           (Object.hasOwn(sense,'prs')?pronunciationsFor(sense.prs):inheritedPronunciations);
-        const definition=dt.filter(x=>Array.isArray(x)&&x[0]==='text').map(x=>plain(x[1])).filter(Boolean).join(' ');
-        const examples=dt.filter(x=>Array.isArray(x)&&x[0]==='vis'&&Array.isArray(x[1]))
+        let textItems=dt;
+        if(inspection&&!dt.some(x=>Array.isArray(x)&&x[0]==='text')){
+          textItems=[];
+          const collect=value=>{if(!Array.isArray(value))return;if(['text','vis'].includes(value[0])){textItems.push(value);return;}value.forEach(collect);};
+          dt.filter(x=>Array.isArray(x)&&x[0]==='uns').forEach(collect);
+        }
+        const definition=textItems.filter(x=>Array.isArray(x)&&x[0]==='text').map(x=>plain(x[1])).filter(Boolean).join(' ');
+        const examples=textItems.filter(x=>Array.isArray(x)&&x[0]==='vis'&&Array.isArray(x[1]))
           .flatMap(x=>x[1]).map(x=>plain(x?.t)).filter(Boolean);
         const senseId=entry.meta.id+'#'+(typeof sense.sn==='string'?sense.sn:'path:'+path.join('.'));
         if(definition)candidates.push({entryId:entry.meta.id,senseId,definition,examples,
           pronunciations:localPronunciations,headword:writtenForm(entry.hwi?.hw),
-          partOfSpeech:typeof entry.fl==='string'?entry.fl:''});
+          partOfSpeech:typeof entry.fl==='string'?entry.fl:'',...(inspection?{sensePath:path.join('.')}:{})});
         if(sense.sdsense)walk(['sense',sense.sdsense],[...path,'sdsense'],localPronunciations);
         return;
       }
@@ -62,18 +68,29 @@ export function inspectDictionaryResponse(raw,word) {
     throw Error('INVALID_WORD');
   if(!Array.isArray(raw))throw Error('INVALID_DICTIONARY_RESPONSE');
   const normalizedForm=norm(word);
-  let candidates=candidatesFor(raw,normalizedForm).map(c=>({...c,matchKind:'exact',matchedForm:normalizedForm}));
+  let candidates=[];
+  for(const entry of raw){
+    if(!entry||typeof entry.meta?.id!=='string')continue;
+    if(writtenForm(entry.hwi?.hw)&&norm(writtenForm(entry.hwi.hw))===normalizedForm)
+      candidates.push(...entrySenses(entry,undefined,true).map(c=>({...c,matchKind:'exact',matchedForm:normalizedForm})));
+    for(const phrase of array(entry.dros)){
+      if(typeof phrase?.drp!=='string'||norm(writtenForm(phrase.drp))!==normalizedForm)continue;
+      const nested={...phrase,meta:{id:entry.meta.id+'::'+normalizedForm},hwi:{hw:phrase.drp,prs:phrase.prs},fl:phrase.gram||entry.fl};
+      candidates.push(...entrySenses(nested,undefined,true).map(c=>({...c,matchKind:'exact_phrase',matchedForm:normalizedForm,matchEvidence:'dros.drp'})));
+    }
+  }
   if(!candidates.length){
     for(const entry of raw){
       if(!entry||typeof entry!=='object'||typeof entry.meta?.id!=='string'||!writtenForm(entry.hwi?.hw))continue;
       array(entry.ins).forEach((inflection,index)=>{
         if(norm(writtenForm(inflection?.if))!==normalizedForm)return;
-        candidates.push(...entrySenses(entry,pronunciationsFor(inflection.prs)).map(c=>({...c,
+        candidates.push(...entrySenses(entry,pronunciationsFor(inflection.prs),true).map(c=>({...c,
           matchKind:'inflection',matchedForm:normalizedForm,matchEvidence:`ins[${index}].if`})));
       });
     }
   }
-  candidates=candidates.map(c=>({...c,audioStatus:c.pronunciations.length?'candidate':'missing',
+  const counts=new Map();for(const c of candidates)counts.set(c.senseId,(counts.get(c.senseId)||0)+1);
+  candidates=candidates.map(c=>({...c,senseId:counts.get(c.senseId)>1?c.senseId+'@path:'+c.sensePath:c.senseId,audioStatus:c.pronunciations.length?'candidate':'missing',
     pronunciations:c.pronunciations.map(p=>({...p,accent:'US',url:audioUrl(p.audioId)}))}));
   return {schema:1,normalizedForm,provider:'merriam-webster/learners',
     status:candidates.length?'candidates':'not_found',checked:false,candidates};

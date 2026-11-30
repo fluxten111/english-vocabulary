@@ -1,11 +1,12 @@
 import {createInputChecker,inspectInput} from './spelling.mjs?v=20261108-input-r5f1';
 import {createFeedbackClient,feedbackRequest} from './sentence-feedback.mjs?v=20261031-rfix-final2';
 import {createRecorder} from './recording.mjs?v=20261031-rfix-final2';
-import {fresh,parse,scanInput,splitPhraseInput,norm,originalGroupWords,deferUnavailable,createBatch,session,selectContinueSession,getOrCreateReplay,currentId,ready,act,validate,merge,transaction,latestSentenceEvent,addSentenceFeedback,reviseSentence} from './core.mjs?v=20261108-input-r5f1';
+import {fresh,parse,scanInput,splitPhraseInput,norm,originalGroupWords,deferUnavailable,createBatch,session,selectContinueSession,getOrCreateReplay,currentId,ready,act,validate,merge,transaction,latestSentenceEvent,addSentenceFeedback,reviseSentence} from './core.mjs?v=20261130-v012';
 import {createPlayback} from './media.mjs?v=20261031-rfix-final2';
 import {createPreparer,createDictionaryClient,checkReviewedContent,reviewedUpgrade,canonical,preparationMessage} from './content.mjs?v=20261031-rfix-final2';
 import {contentConfig,sentenceFeedbackConfig} from './config.mjs?v=20261031-rfix-final2';
 import {reviewedContent,reviewedLessons} from './review-catalog.mjs?v=20261031-rfix-final2';
+import {lessonDetailMarkup} from './lesson-detail.mjs?v=20261130-v012';
 const $=s=>document.querySelector(s), app=$('#app'), error=$('#error');
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const checkInput=createInputChecker();
@@ -452,6 +453,8 @@ function renderStudy(){
     }
   }else if(s.phase==='teach'){
     content.insertAdjacentHTML('beforeend',`<div class="word-heading"><h3 class="answer" lang="en">${escape(w.surface)}</h3><p class="lesson-ipa">/${escape(c.ipa)}/ <span class="lesson-source">${escape(c.ipaAccent)}</span></p></div><p class="lesson-definition" lang="en">${escape(c.definition)}</p><p class="lesson-example" lang="en">${escape(c.example)}</p>${c.usage?`<p class="lesson-usage"><span class="lesson-label">常见用法</span> ${escape(c.usage)}</p>`:''}<details class="lesson-sources"><summary>内容来源与说明</summary><p class="lesson-source">词性：${escape(c.partOfSpeech||'未提供')}<br>音标：${escape(c.ipaSource)}<br>释义：${escape(c.definitionSource)}<br>例句：${escape(c.exampleSource)}<br>中文：${escape(c.chineseSource||'未提供')}${c.usageSource?'<br>用法：'+escape(c.usageSource):''}<br>音频：${escape(c.audio.license)}</p></details>`);
+    if(c.exampleTranslation)content.insertAdjacentHTML('beforeend',`<p class="lesson-example-translation">${escape(c.exampleTranslation)}</p>`);
+    if(c.details)content.insertAdjacentHTML('beforeend',lessonDetailMarkup(c.details));
     if(c.chinese&&c.chineseSource){
       const translation=document.createElement('p');translation.className='translation';translation.id='lessonTranslation';translation.hidden=true;translation.textContent=c.chinese;content.append(translation);
       const reveal=button('显示中文',()=>{

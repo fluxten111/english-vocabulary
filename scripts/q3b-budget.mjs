@@ -3,8 +3,9 @@ import {join} from 'node:path';
 
 // This ledger is outside the repository, shared by all invocations of this sample.
 // Reserving is deliberately irreversible here: an interrupted HTTP call may be billed.
-export async function reserveSampleBudget(directory,caseId,amountCny){
+export async function reserveSampleBudget(directory,caseId,amountCny,{maxRequests=10,approvalId}={}){
   if(typeof caseId!=='string'||!/^[\w-]{1,80}$/.test(caseId)||amountCny!==0.01)throw Error('INVALID_RESERVATION');
+  if(maxRequests!==10&&(maxRequests!==60||approvalId!=='user-20261130-v012-60'))throw Error('BUDGET_APPROVAL_REQUIRED');
   await mkdir(directory,{recursive:true,mode:0o700});
   const lockPath=join(directory,'budget.lock');
   let lock;
@@ -16,13 +17,14 @@ export async function reserveSampleBudget(directory,caseId,amountCny){
     catch(error){if(error.code!=='ENOENT')throw Error('INVALID_BUDGET_STATE');
       state={schema:1,task:'v012-20261130',ceilingCny:1,reservedCny:0,reservations:[]};}
     if(state.schema!==1||state.task!=='v012-20261130'||state.ceilingCny!==1||
-      !Array.isArray(state.reservations)||state.reservations.length>10||
+      !Array.isArray(state.reservations)||state.reservations.length>(state.authorization?.maxRequests===60&&state.authorization?.approvalId==='user-20261130-v012-60'?60:10)||
       state.reservedCny!==state.reservations.length/100||
       !state.reservations.every(r=>r&&typeof r.caseId==='string'&&r.amountCny===0.01)||
       new Set(state.reservations.map(r=>r.caseId)).size!==state.reservations.length)
       throw Error('INVALID_BUDGET_STATE');
     if(state.reservations.some(r=>r.caseId===caseId))throw Error('CASE_ALREADY_ATTEMPTED');
-    if(state.reservations.length>=10||state.reservedCny+amountCny>state.ceilingCny)throw Error('BUDGET_EXHAUSTED');
+    if(state.reservations.length>=maxRequests||state.reservedCny+amountCny>state.ceilingCny)throw Error('BUDGET_EXHAUSTED');
+    if(maxRequests===60)state.authorization={maxRequests,approvalId};
     state.reservations.push({caseId,amountCny,at:new Date().toISOString()});
     state.reservedCny=state.reservations.length/100;
     const handle=await open(temporary,'wx',0o600);
