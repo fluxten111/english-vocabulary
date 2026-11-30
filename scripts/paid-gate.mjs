@@ -31,7 +31,8 @@ export function createPaidGate(directory,{legacyReconciliation}={}){
     if(!complete&&!reconciled)throw Error('GENERATION_BLOCKED');
    }
    let state;try{state=JSON.parse(await readFile(path,'utf8'));}catch(e){if(e.code!=='ENOENT')throw Error('GENERATION_BLOCKED');state={schema:1,status:'idle',attempts:[]};}
-   if(state.schema!==1||state.status!=='idle'||!Array.isArray(state.attempts)||state.attempts.length>60)throw Error('GENERATION_BLOCKED');
+   // Audit rows include pre-reservation cancellations; only the shared ledger caps charged calls.
+   if(state.schema!==1||state.status!=='idle'||!Array.isArray(state.attempts))throw Error('GENERATION_BLOCKED');
    live();
    const attempt={id:'online-'+crypto.randomUUID(),kind,status:'running',at:new Date().toISOString(),costCny:null};
    if(legacyReconciliation)attempt.legacyReconciliation=legacyReconciliation;

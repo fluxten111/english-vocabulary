@@ -24,6 +24,16 @@ test('cancelled queued call never runs or reserves and does not block later call
  assert.equal(JSON.parse(await readFile(join(d,'budget.json'))).reservations.length,1);
  await g.run('review',async reserve=>{await reserve(0.01);return {usage:{costCny:0.001}};});
 }));
+test('unreserved cancelled audit entries do not consume the 60-call ledger allowance after restart',()=>fixture(async d=>{
+ const reservations=Array.from({length:59},(_,i)=>({caseId:'TEST-'+i,amountCny:0.01}));
+ await writeFile(join(d,'budget.json'),JSON.stringify({schema:1,task:'v012-20261130',ceilingCny:1,reservedCny:0.59,reservations,authorization:{maxRequests:60,approvalId:'user-20261130-v012-60'}}));
+ const attempts=[...reservations.map(x=>({id:x.caseId,status:'complete',kind:'generate',costCny:0.001})),{id:'cancel-1',status:'cancelled',costCny:0},{id:'cancel-2',status:'cancelled',costCny:0}];
+ await writeFile(join(d,'online-paygate.json'),JSON.stringify({schema:1,status:'idle',attempts}));
+ await createPaidGate(d).run('review',async reserve=>{await reserve(0.01);return {usage:{costCny:0.001}};});
+ assert.equal(JSON.parse(await readFile(join(d,'budget.json'))).reservations.length,60);
+ assert.equal(JSON.parse(await readFile(join(d,'online-paygate.json'))).attempts.length,62);
+ await assert.rejects(()=>createPaidGate(d).run('generate',async reserve=>{await reserve(0.01);assert.fail('must stop at ledger60');}),/GENERATION_BLOCKED/);
+}));
 test('failure or unknown usage blocks subsequent and restarted calls before fetch; no budget reset',()=>fixture(async d=>{
  let calls=0;const g=createPaidGate(d);await assert.rejects(()=>g.run('generate',async reserve=>{await reserve(0.01);calls++;return {usage:null};}),/GENERATION_BLOCKED/);
  await assert.rejects(()=>createPaidGate(d).run('review',async()=>{calls++;}),/GENERATION_BLOCKED/);assert.equal(calls,1);
