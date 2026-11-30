@@ -83,6 +83,10 @@ export async function runQwenSample({configPath,outputDirectory,approvedCny,fetc
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   const args=process.argv.slice(2),get=name=>{const i=args.indexOf(name);return i>=0?args[i+1]:undefined;};
   runQwenSample({configPath:get('--config'),outputDirectory:get('--output'),approvedCny:Number(get('--approved-cny'))})
-    .then(results=>console.log(JSON.stringify({results,note:'结构检查不是内容验收；costCny为usage估算，账单另核对。'},null,2)))
+    .then(results=>{
+      console.log(JSON.stringify({results,note:'结构检查不是内容验收；costCny为usage估算，账单另核对。'},null,2));
+      if(results.length!==5||results.some(r=>!['review_required','uncertain'].includes(r.status)||!r.usage))
+        process.exitCode=1;
+    })
     .catch(()=>{console.error('样本未运行完成：请检查私有配置、1元授权参数和结果目录；不要把密钥发到聊天。');process.exitCode=1;});
 }
