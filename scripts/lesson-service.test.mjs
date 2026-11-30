@@ -25,4 +25,10 @@ test('pending admission preserves the draft and later independent approval resum
  const backup=await store.exportBackup();assert(Object.values(backup.entries).some(row=>row.value.generated?.rawOutput==='TEST original draft'));
  approved=true;assert.equal((await createLessonService(options).lookup('ice')).status,'ready');assert.equal(generations,1);assert.equal(reviews,2);
 }));
+test('restored ready-only cache from the previous service is usable even when generation is unavailable',()=>fixture(async store=>{
+ const options={store,inspect:async()=>({candidates:[candidate]}),generate:async()=>generated,review:async()=>({approved:true,reviewedBy:'TEST reviewer',reviewedAt:'2026-11-30T10:00:00Z',evidence:'TEST approval'}),policyVersion:'test'};
+ const original=await createLessonService(options).lookup('ice');const backup=await store.exportBackup();
+ backup.entries=Object.fromEntries(Object.entries(backup.entries).filter(([,row])=>row.identity.version.startsWith('admission-')));
+ await fixture(async restored=>{await restored.restore(backup);const result=await createLessonService({...options,store:restored,generate:()=>assert.fail('ready cache must not regenerate'),review:()=>assert.fail('ready cache must not review again')}).lookup('ice');assert.deepEqual(result,original);});
+}));
 

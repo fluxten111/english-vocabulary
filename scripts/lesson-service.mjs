@@ -16,6 +16,11 @@ export function createLessonService({inspect,generate,review,store,policyVersion
   if(!candidate)return {status:'review_required',reason:'已找到词义，但还没有这个词义对应的可靠原音。'};
   const fingerprint=await contentDigest({candidate,policyVersion});
   const identity={word,senseId:candidate.senseId,accent:'US',difficulty:'basic',version:'admission-20261130.1-'+fingerprint};
+  const existing=await store.get(identity);
+  if(existing?.value.status==='ready'){
+   await checkReviewedContent({normalized:word},existing.value.content,[existing.value.record]);
+   return structuredClone(existing.value);
+  }
   const draft=await prepareLesson(word,candidate.definition,{candidate,store,generate});
   const generated=draft.value.generated;
   if(generated.status!=='review_required')return {status:'review_required',reason:'生成内容未通过质量检查，保留词表，未进入学习。'};

@@ -21,4 +21,5 @@ test('Latin phonetic notations are rejected while normal slashes and hyphens rem
  assert.equal(r.acceptable,true);
  for(const explanationZh of ['代词 he/she/it 后使用单数动词。','冠词 a/an/the 用于名词前。'])assert.equal(inspectLessonQuality({...lesson,explanationZh}).acceptable,true);
  assert.equal(inspectLessonQuality({...lesson,explanationZh:'请比较 /ju/。'}).acceptable,false);
+ assert.equal(inspectLessonQuality({...lesson,explanationZh:'请比较 [ju]。'}).acceptable,false);
 });
