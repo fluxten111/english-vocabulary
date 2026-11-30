@@ -18,4 +18,11 @@ test('unapproved or rejected materials never enter learning, and failures do not
  const service=createLessonService({store,inspect:async()=>({candidates:[candidate]}),generate:async()=>generated,review:async()=>({approved:false,reason:'未能核实词义'}),policyVersion:'test'});
  const r=await service.lookup('ice');assert.equal(r.status,'review_required');assert.equal(r.content,undefined);
 }));
+test('pending admission preserves the draft and later independent approval resumes without regenerating',()=>fixture(async store=>{
+ let approved=false,generations=0,reviews=0;
+ const options={store,policyVersion:'test',inspect:async()=>({candidates:[candidate]}),generate:async()=>{generations++;return {...generated,rawOutput:'TEST original draft'};},review:async()=>{reviews++;return {approved,reviewedBy:'TEST reviewer',reviewedAt:'2026-11-30T10:00:00Z',evidence:'TEST approval'};}};
+ assert.equal((await createLessonService(options).lookup('ice')).status,'review_required');
+ const backup=await store.exportBackup();assert(Object.values(backup.entries).some(row=>row.value.generated?.rawOutput==='TEST original draft'));
+ approved=true;assert.equal((await createLessonService(options).lookup('ice')).status,'ready');assert.equal(generations,1);assert.equal(reviews,2);
+}));
 

@@ -16,23 +16,25 @@ export function createLessonService({inspect,generate,review,store,policyVersion
   if(!candidate)return {status:'review_required',reason:'已找到词义，但还没有这个词义对应的可靠原音。'};
   const fingerprint=await contentDigest({candidate,policyVersion});
   const identity={word,senseId:candidate.senseId,accent:'US',difficulty:'basic',version:'admission-20261130.1-'+fingerprint};
-  const row=await store.getOrCreate(identity,async()=>{
-   const draft=await prepareLesson(word,candidate.definition,{candidate,store:storeForDrafts,generate});
-   const generated=draft.value.generated;
-   if(generated.status!=='review_required')return {status:'review_required',reason:'生成内容未通过质量检查，保留词表，未进入学习。'};
+  const draft=await prepareLesson(word,candidate.definition,{candidate,store,generate});
+  const generated=draft.value.generated;
+  if(generated.status!=='review_required')return {status:'review_required',reason:'生成内容未通过质量检查，保留词表，未进入学习。'};
+  let rejected;
+  try{const row=await store.getOrCreate(identity,async()=>{
    const decision=await review({word,candidate,generated});
-   if(!decision?.approved)return {status:'review_required',reason:'生成讲解仍需核对，未作为合格教材使用。'};
+   if(!decision?.approved){rejected=decision||{approved:false};throw Error('REVIEW_REQUIRED');}
    const pronunciation=candidate.pronunciations.find(p=>p.accent==='US'&&p.ipa&&p.url===audioUrl(p.audioId));
    const compiled=await compileReviewedMaterial(word,candidate,generated,{...decision,audioId:pronunciation.audioId});
    return {status:'ready',...compiled};
   });
   if(row.value.status==='ready')await checkReviewedContent({normalized:word},row.value.content,[row.value.record]);
   return structuredClone(row.value);
+  }catch(error){
+   if(error.message!=='REVIEW_REQUIRED')throw error;
+   await store.getOrCreate({...identity,version:'review-result-'+fingerprint+'-'+crypto.randomUUID()},async()=>({decision:rejected,at:new Date().toISOString()}));
+   return {status:'review_required',reason:'生成讲解仍需核对，未作为合格教材使用。'};
+  }
  }
- // A second store facade avoids a nested lock on the same physical file:
- // drafts are produced within the final admission transaction, then the entire
- // result is atomically saved once. Failed calls never claim a persisted lesson.
- const storeForDrafts={getOrCreate:async(identity,generate)=>({identity,value:await generate()})};
  function lookup(input){
   if(typeof input!=='string'||input.length>100||!/^[a-zA-Z]+(?:[ '\-’][a-zA-Z]+)*$/.test(norm(input)))return Promise.reject(Error('INVALID_WORD'));
   const word=norm(input);if(pending.has(word))return pending.get(word);

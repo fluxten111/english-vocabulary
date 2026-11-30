@@ -138,7 +138,7 @@ function paintPreparation(latest=null,batchId=null){
     const remoteConfigured=!!contentConfig.apiBase&&contentConfig.automaticQueriesApproved&&contentConfig.contentRetentionApproved;
     const configured=remoteConfigured||localCount>0;
     const busy=status?.status==='preparing'&&preparer.isRunning(id);
-    const configurationCode=complete===total||localCount>0?null:!contentConfig.apiBase?'UNCONFIGURED':!configured?'REVIEW_REQUIRED':null;
+    const configurationCode=complete===total||remoteConfigured?null:'UNCONFIGURED';
     let message=busy?'正在准备已核对的学习内容。':complete===total?'本批内容已就绪，可以开始学习。':configurationCode?preparationMessage(configurationCode):status?.code?preparationMessage(status.code):status?.needsReview?'部分词的可靠录音或教学内容待补充；已就绪的内容和当前位置均已保留。':configured?'词表已保存，可以准备学习内容。':'这些词的学习内容尚待核对；当前没有准备任务正在运行。';
     const elapsed=busy?Math.min(150,Math.floor((Date.now()-status.startedAt)/1000)):Math.floor((status?.elapsedMs||0)/1000);
     const details=busy?`已用 ${elapsed} 秒 · 本轮最多 150 秒${status.estimateMs!==null?` · 预计查询还需约 ${Math.ceil(status.estimateMs/1000)} 秒`:' · 剩余时间正在估算'}`:status?.status==='timeout'?'本轮已结束；重试只处理未完成部分。':'';

@@ -203,6 +203,11 @@ test('Q3a：全组待补显示明确终态，不允许用先学入口伪造进�
  assert.equal(choose.disabled,true);assert.equal(choose.hidden,true);const before=t.state();choose.onclick();assert.deepEqual(t.state(),before);
  assert.equal(t.state().batches[0].completedAt,null);
 });
+test('configured address with disabled online permissions explains that no online task is running',async()=>{
+ const t=await setup({allMissing:true,lookup:async()=>({status:'review_required'})});
+ const html=t.run("contentConfig.automaticQueriesApproved=false;contentConfig.contentRetentionApproved=false;const __prepBox={dataset:{preparation:db.batches[0].id},querySelector:()=>null,insertAdjacentHTML(){},innerHTML:''};document.querySelectorAll=()=>[__prepBox];paintPreparation();__prepBox.innerHTML");
+ assert.match(html,/在线内容准备尚未启用/);assert.match(html,/没有任务在后台运行/);
+});
 test('Q3a：启动核对尚未完成时，等待页不泄露声音、发音和默写的拼写',async()=>{
  for(const phase of ['sound','pronounce','spell','spellRetry']){
   const t=await setup({phase,lessonForm:'apple',auditDelayMs:20,capturePendingAudit:true});
