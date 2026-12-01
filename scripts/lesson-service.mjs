@@ -5,7 +5,7 @@ import {prepareLesson} from './prepare-lesson.mjs';
 import {compileReviewedMaterial} from './lesson-material.mjs';
 // Backend orchestration: providers and the admission decision are explicit dependencies.
 // No default reviewer, implicit paid retry, client secret or preselected word whitelist.
-export function createLessonService({inspect,generate,review,store,policyVersion}){
+export function createLessonService({inspect,generate,review,revise,store,policyVersion}){
  if(![inspect,generate,review].every(x=>typeof x==='function')||!store||typeof policyVersion!=='string'||!policyVersion.trim())throw Error('ADMISSION_POLICY_REQUIRED');
  const pending=new Map();let queue=Promise.resolve();
  async function prepare(word,signal){
@@ -25,13 +25,41 @@ export function createLessonService({inspect,generate,review,store,policyVersion
   }
   const draft=await prepareLesson(word,candidate.definition,{candidate,store,generate:input=>{live();return generate(input,{signal});}});
   live();
-  const generated=draft.value.generated;
+  let generated=draft.value.generated;
   if(generated.status!=='review_required')return {status:'review_required',reason:'生成内容未通过质量检查，保留词表，未进入学习。'};
-  let rejected;
-  try{const row=await store.getOrCreate(identity,async()=>{
+  async function decide(material){
    live();
-   const decision=await review({word,candidate,generated},{signal});
-   if(!decision?.approved){rejected=decision||{approved:false};throw Error('REVIEW_REQUIRED');}
+   if(typeof revise!=='function')return review({word,candidate,generated:material},{signal});
+   const key={...identity,version:'decision-20261201.1-'+await contentDigest({candidate,policyVersion,lesson:material.lesson})};
+   const row=await store.getOrCreate(key,async()=>{
+    live();
+    // Migrate only a provably bound old AI rejection, never an unbound prior verdict.
+    const dictionary=Object.fromEntries(['entryId','senseId','partOfSpeech','definition'].map(k=>[k,candidate[k]]));
+    const old=Object.values((await store.exportBackup()).entries).filter(x=>x.identity.word===word&&x.identity.senseId===candidate.senseId&&x.identity.version.startsWith('review-result-'+fingerprint+'-'));
+    for(const x of old){const d=x.value.decision;
+     if(d?.approved===false&&d.method==='ai'&&['rejected','uncertain'].includes(d.rawReview?.verdict)&&d.evidence==='independent-ai-review:'+await contentDigest({dictionary,draft:material.lesson,result:d.rawReview}))return {decision:d};
+    }
+    live();return {decision:await review({word,candidate,generated:material},{signal})};
+   });return row.value.decision;
+  }
+  let decision=await decide(generated);live();
+  if(!decision?.approved&&typeof revise==='function'&&Array.isArray(decision?.issues)&&decision.issues.length){
+   const key={...identity,version:'correction-20261201.1-'+await contentDigest({candidate,policyVersion,draft:generated.lesson,issues:decision.issues})};
+   const previous=generated,issues=decision.issues;
+   const corrected=await store.getOrCreate(key,async()=>{
+    live();const dictionaryContext=Object.fromEntries(['entryId','senseId','partOfSpeech','definition'].map(k=>[k,candidate[k]]));
+    dictionaryContext.examples=(candidate.examples||[]).filter(x=>typeof x==='string').slice(0,4).map(x=>x.slice(0,500));
+    return {generated:await revise({word,targetSenseHint:candidate.definition,dictionaryContext,revision:{draft:previous.lesson,issues}},{signal})};
+   });live();generated=corrected.value.generated;
+   if(generated?.status!=='review_required')return {status:'review_required',reason:'讲解修正未通过质量检查，原词表与材料已保留。'};
+   decision=await decide(generated);live();
+  }
+  if(!decision?.approved){
+   if(typeof revise!=='function')await store.getOrCreate({...identity,version:'review-result-'+fingerprint+'-'+crypto.randomUUID()},async()=>({decision:decision||{approved:false},at:new Date().toISOString()}));
+   return {status:'review_required',reason:'生成讲解仍需核对，未作为合格教材使用。'};
+  }
+  const row=await store.getOrCreate(identity,async()=>{
+   live();
    const pronunciation=candidate.pronunciations.find(p=>p.accent==='US'&&p.ipa&&p.url===audioUrl(p.audioId));
    const compiled=await compileReviewedMaterial(word,candidate,generated,{...decision,audioId:pronunciation.audioId});
    if(decision.method==='ai')compiled.record.method='ai';
@@ -39,11 +67,6 @@ export function createLessonService({inspect,generate,review,store,policyVersion
   });
   if(row.value.status==='ready')await checkReviewedContent({normalized:word},row.value.content,[row.value.record]);
   return structuredClone(row.value);
-  }catch(error){
-   if(error.message!=='REVIEW_REQUIRED')throw error;
-   await store.getOrCreate({...identity,version:'review-result-'+fingerprint+'-'+crypto.randomUUID()},async()=>({decision:rejected,at:new Date().toISOString()}));
-   return {status:'review_required',reason:'生成讲解仍需核对，未作为合格教材使用。'};
-  }
  }
  function lookup(input,{signal}={}){
   if(typeof input!=='string'||input.length>100||!/^[a-zA-Z]+(?:[ '\-’][a-zA-Z]+)*$/.test(norm(input)))return Promise.reject(Error('INVALID_WORD'));

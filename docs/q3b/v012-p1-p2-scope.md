@@ -109,3 +109,23 @@ suite does not prove dictionary access, real sound playback or lesson quality.
 - Acceptance must include truly new words through the browser, persisted cache reuse,
   dictionary audio completion, teaching Chinese/details, waiting layout and protected
   dictation. Mocked CI, preloaded samples and old SHA reviews cannot replace these.
+
+## Completion correction — 2026-12-01
+
+User requires completing developer-side repairs/reviews before handing over acceptance.
+MD3 12.2 explicitly says user testing is not the first debugging pass; 12.3-P2 requires
+identifying bad content and bounded correction, rather than merely reporting rejection.
+Continue PR #7 and the original budget, not a new PR or reset repair counter.
+
+- The approved A runtime may correct a rejected draft once using its actual feedback
+  and selected dictionary evidence, then request a separate independent review. Persist
+  original/corrected drafts and verdicts; never retry unchanged text to seek approval.
+- Stable draft-bound decisions survive restart. An old AI rejection may be reused only
+  if its evidence digest proves it belongs to the exact dictionary sense and draft.
+- A correction that is rejected still cannot enter learning. Developer-edited materials
+  retain that provenance and must separately pass review; they are not human-reviewed.
+  A prepared example set succeeding does not prove future arbitrary AI output is reliable.
+- Preserve ready versions, cached consumption, cancellation/stop-state/budget protection,
+  old learning records and teaching/dictation behavior. Check the original failed five-word
+  batch becomes usable after repair, without deleting its rejected history or creating a
+  replacement batch to mask the failure. Collect latest CI and Review before acceptance.

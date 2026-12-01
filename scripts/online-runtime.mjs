@@ -22,6 +22,7 @@ export async function createOnlineRuntime({directory,origin,config,inspect,admis
  const keys=await signingKeys(directory),gate=createPaidGate(directory,{legacyReconciliation}),store=createLessonStore(join(directory,'online-lessons.json'));
  const service=createLessonService({store,inspect,policyVersion:'independent-ai-A-20261130.2',
   generate:(input,{signal}={})=>gate.run('generate',reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal}),{signal}),
+  revise:(input,{signal}={})=>gate.run('generate',reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal}),{signal}),
   review:(input,{signal}={})=>gate.run('review',reserve=>reviewGeneratedSample(input,{config,approved:true,reserve,fetcher,signal}),{signal})});
  return {publicKey:keys.publicKey,handler:createLessonHandler({origin,service,seal:result=>sealMaterial(result,keys.privateKey,keys.publicKey)})};
 }

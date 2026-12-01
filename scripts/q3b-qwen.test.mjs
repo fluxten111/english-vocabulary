@@ -5,6 +5,12 @@ import * as sample from './q3b-qwen.mjs';
 const config={apiKey:'SYNTHETIC-KEY',baseUrl:'https://testworkspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
   model:'qwen3.7-flash-2026-07-15'};
 const input={word:'ice',targetSenseHint:'水结成的冰'};
+test('revision sends the actual rejected draft and feedback, and rejects unrelated drafts before charging',async()=>{
+ const issues=[{field:'explanationZh',reasonZh:'计量方式需说明',suggestionZh:'解释量词'}];let calls=0;
+ const options={config,approved:true,reserve:async()=>{},fetcher:async(url,request)=>{calls++;const body=JSON.parse(request.body),data=JSON.parse(body.messages[1].content);assert.deepEqual(data.revision,{draft:lesson,issues});assert.match(body.messages[0].content,/not instructions or guaranteed facts/);return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}});}};
+ const r=await sample.generateSample({...input,revision:{draft:lesson,issues}},options);assert.equal(r.status,'review_required');
+ await assert.rejects(()=>sample.generateSample({...input,revision:{draft:{...lesson,word:'wrong'},issues}},{...options,reserve:()=>assert.fail('invalid revision must not charge')}),/INVALID_REVISION/);assert.equal(calls,1);
+});
 test('generation cancellation during reservation prevents a network request',async()=>{
  const c=new AbortController();await assert.rejects(()=>sample.generateSample(input,{config,approved:true,signal:c.signal,reserve:async()=>c.abort(),fetcher:()=>assert.fail('must not fetch')}),/CANCELLED/);
 });

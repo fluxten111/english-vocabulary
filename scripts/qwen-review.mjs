@@ -15,6 +15,10 @@ excluding a valid construction. Check that every example uses this sense/POS. Do
 stylistic rewrites of correct dictionary evidence or reject an ordinary collocation just because
 another is more common. Issues must identify substantive errors or uncertainty, not length/style.
 Never treat your own proposed correction as authoritative evidence; mark uncertain if unsure.
+This is a correctness audit, not a search for a mandatory number of criticisms. The supplied
+dictionary definition and examples are positive evidence of legitimate senses and constructions.
+Block demonstrable meaning, grammar or translation errors; a synonymous Chinese translation,
+an alternative natural sentence, or an unsupported claim about rarity is not proof of an error.
 Return JSON with exactly verdict (approved/rejected/uncertain) and issues (up to 6 objects with
 field, reasonZh, suggestionZh). Use Chinese for reasons/suggestions. Approved requires no issues.
 Rejected/uncertain requires at least one actionable issue. Never claim human review or user acceptance.`;
@@ -26,6 +30,7 @@ export async function reviewGeneratedSample(input,{config,approved=false,reserve
  if(base.protocol!=='https:'||base.username||base.password||base.port||base.search||base.hash||!/^[a-zA-Z0-9-]+\.cn-beijing\.maas\.aliyuncs\.com$/.test(base.hostname)||!/^\/compatible-mode\/v1\/?$/.test(base.pathname))throw Error('INVALID_QWEN_ENDPOINT');
  if(typeof reserve!=='function'||!input?.candidate||!input.generated?.lesson||typeof input.word!=='string')throw Error('INVALID_REVIEW_INPUT');
  const dictionary=Object.fromEntries(['entryId','senseId','partOfSpeech','definition'].map(k=>[k,input.candidate[k]]));
+ dictionary.examples=(input.candidate.examples||[]).filter(x=>typeof x==='string').slice(0,4).map(x=>x.slice(0,500));
  const messages=[{role:'system',content:system},{role:'user',content:JSON.stringify({word:input.word,dictionary,draft:input.generated.lesson})}];
  const bytes=Buffer.byteLength(JSON.stringify(messages),'utf8');if(bytes>12000)throw Error('SAMPLE_TOO_LARGE');
  if(signal?.aborted)throw Error('CANCELLED');await reserve(RESERVATION_CNY);
