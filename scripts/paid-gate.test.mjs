@@ -1,5 +1,13 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createHash} from 'node:crypto';import {createPaidGate} from './paid-gate.mjs';
 async function fixture(fn){const d=await mkdtemp(join(tmpdir(),'paid-gate-'));try{await fn(d);}finally{await rm(d,{recursive:true,force:true});}}
+test('completed operation receipts survive restart, bind exact operation, and reject corrupted result',()=>fixture(async d=>{
+ const operationKey='a'.repeat(64);let calls=0;const call=async reserve=>{calls++;await reserve(0.01);return {lesson:{text:'已生成的内容'},usage:{costCny:0.001}};};
+ const first=await createPaidGate(d).run('generate',call,{operationKey});first.lesson.text='caller mutation';
+ assert.equal((await createPaidGate(d).run('generate',call,{operationKey})).lesson.text,'已生成的内容');assert.equal(calls,1);
+ await createPaidGate(d).run('generate',call,{operationKey:'b'.repeat(64)});assert.equal(calls,2);
+ const file=join(d,'online-paygate.json'),s=JSON.parse(await readFile(file));s.attempts[0].result.lesson.text='corrupt';await writeFile(file,JSON.stringify(s));
+ await assert.rejects(()=>createPaidGate(d).run('generate',call,{operationKey}),/GENERATION_BLOCKED/);assert.equal(calls,2);
+}));
 test('new online calls preserve the shared ledger and account for generation plus review',()=>fixture(async d=>{
  const g=createPaidGate(d);for(const kind of ['generate','review'])await g.run(kind,async reserve=>{await reserve(0.01);return {usage:{costCny:0.001}};});
  const b=JSON.parse(await readFile(join(d,'budget.json'),'utf8'));assert.equal(b.reservations.length,2);assert.equal(b.reservedCny,0.02);

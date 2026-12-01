@@ -1,6 +1,7 @@
 import {readFile,open,lstat,realpath} from 'node:fs/promises';import {join,relative,isAbsolute} from 'node:path';import {fileURLToPath} from 'node:url';
 import {createLessonStore} from './lesson-store.mjs';import {createPaidGate} from './paid-gate.mjs';import {generateSample} from './q3b-qwen.mjs';
 import {reviewGeneratedSample} from './qwen-review.mjs';import {createLessonService} from './lesson-service.mjs';import {sealMaterial} from './signed-material.mjs';import {createLessonHandler} from './lesson-http.mjs';
+import {contentDigest} from '../content.mjs';
 async function signingKeys(directory){
  const dir=await realpath(directory),root=await realpath(fileURLToPath(new URL('../',import.meta.url))),r=relative(root,dir);
  if(r!=='..'&&!r.startsWith('../')&&!isAbsolute(r))throw Error('PRIVATE_CACHE_REQUIRED');
@@ -20,10 +21,11 @@ async function signingKeys(directory){
 export async function createOnlineRuntime({directory,origin,config,inspect,admissionApproved=false,legacyReconciliation,fetcher=fetch}){
  if(admissionApproved!==true)throw Error('ADMISSION_POLICY_REQUIRED');
  const keys=await signingKeys(directory),gate=createPaidGate(directory,{legacyReconciliation}),store=createLessonStore(join(directory,'online-lessons.json'));
+ const charged=async(kind,input,signal,call)=>gate.run(kind,call,{signal,operationKey:await contentDigest({model:config.model,kind,promptVersion:'20261201.1',input})});
  const service=createLessonService({store,inspect,policyVersion:'independent-ai-A-20261130.2',
-  generate:(input,{signal}={})=>gate.run('generate',reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal}),{signal}),
-  revise:(input,{signal}={})=>gate.run('generate',reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal}),{signal}),
-  review:(input,{signal}={})=>gate.run('review',reserve=>reviewGeneratedSample(input,{config,approved:true,reserve,fetcher,signal}),{signal})});
+  generate:(input,{signal}={})=>charged('generate',input,signal,reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal})),
+  revise:(input,{signal}={})=>charged('generate',input,signal,reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal})),
+  review:(input,{signal}={})=>charged('review',input,signal,reserve=>reviewGeneratedSample(input,{config,approved:true,reserve,fetcher,signal}))});
  return {publicKey:keys.publicKey,handler:createLessonHandler({origin,service,seal:result=>sealMaterial(result,keys.privateKey,keys.publicKey)})};
 }
 

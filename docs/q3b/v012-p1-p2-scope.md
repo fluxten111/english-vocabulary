@@ -129,3 +129,12 @@ Continue PR #7 and the original budget, not a new PR or reset repair counter.
   old learning records and teaching/dictation behavior. Check the original failed five-word
   batch becomes usable after repair, without deleting its rejected history or creating a
   replacement batch to mask the failure. Collect latest CI and Review before acceptance.
+
+User explicitly authorized one additional repair round on 2026-12-01 after batch3/3:
+fix paid-result/lesson-cache persistence handoff only, with full CI and independent
+recheck; no extra real provider calls, merge or production deployment. Persist each
+completed charged response under an exact operation digest before releasing the gate.
+After lesson-cache write failure and restart, reuse that intact response without new
+reservation/network. Keep unknown/in-flight/blocked states fail-closed and the original
+task ledger unchanged. Test actual cache rename failure for generation, independent
+review and correction, plus corrupted receipts and normal signed admission/cache reuse.
