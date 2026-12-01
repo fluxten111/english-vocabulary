@@ -138,3 +138,10 @@ After lesson-cache write failure and restart, reuse that intact response without
 reservation/network. Keep unknown/in-flight/blocked states fail-closed and the original
 task ledger unchanged. Test actual cache rename failure for generation, independent
 review and correction, plus corrupted receipts and normal signed admission/cache reuse.
+
+
+## User-authorized binding repair and governance correction — 2026-12-01
+
+Continue this PR; the latest user instruction explicitly authorizes fixing receipt request binding and rerunning checks. Bind each receipt checksum to operationKey, kind and full result. Validate stored receipts before deciding a cache miss or reserving another call. Key/kind/result corruption must persist a blocked state across restart without returning unrelated output or reserving again. Legacy completed audit rows without cached results remain compatible. Keep the task ledger, cancellation checks, original shared lock and unknown/in-flight blocking. No real provider requests: the 60-call cap is exhausted. No merge/deployment.
+
+Current rule: independent whole-repository audits in the first TWO review rounds; later rounds review changes and affected paths. Full CI every round. Do not relabel prior diff-only reviews as whole audits; supplement missing full coverage explicitly. Three automatic repair rounds trigger a clickable authorization request in the current chat, not termination of the conversation. Continue already-authorized independent work while waiting; silence is not consent. Existing explicit permission is not requested again; additional approved batches and original counts stay recorded.

@@ -36,9 +36,19 @@ export function createPaidGate(directory,{legacyReconciliation}={}){
    // Audit rows include pre-reservation cancellations; only the shared ledger caps charged calls.
    if(state.schema!==1||state.status!=='idle'||!Array.isArray(state.attempts))throw Error('GENERATION_BLOCKED');
    live();
+   // Validate every reusable response before lookup: a damaged binding must not
+   // redirect a response or masquerade as a cache miss and spend again.
+   for(const row of state.attempts){
+    const hasResult=row.result!==undefined||row.resultDigest!==undefined;
+    if(!hasResult&&!(row.status==='complete'&&row.operationKey!==undefined))continue;
+    if(row.status!=='complete'||!['generate','review'].includes(row.kind)||typeof row.operationKey!=='string'||!/^[a-f0-9]{64}$/.test(row.operationKey)||
+       !row.result||!Number.isFinite(row.costCny)||row.costCny<0||row.costCny>0.01||row.result.usage?.costCny!==row.costCny||
+       row.resultDigest!==await contentDigest({operationKey:row.operationKey,kind:row.kind,result:row.result})){
+     state.status='blocked';await save(state);throw Error('GENERATION_BLOCKED');
+    }
+   }
    const receipt=operationKey&&state.attempts.find(x=>x.kind===kind&&x.operationKey===operationKey&&x.status==='complete');
    if(receipt){
-    if(!receipt.result||receipt.resultDigest!==await contentDigest(receipt.result)||receipt.result.usage?.costCny!==receipt.costCny){state.status='blocked';await save(state);throw Error('GENERATION_BLOCKED');}
     live();return structuredClone(receipt.result);
    }
    const attempt={id:'online-'+crypto.randomUUID(),kind,status:'running',at:new Date().toISOString(),costCny:null};
@@ -56,7 +66,7 @@ export function createPaidGate(directory,{legacyReconciliation}={}){
     if(!reserved||!Number.isFinite(result?.usage?.costCny)||result.usage.costCny<0||result.usage.costCny>0.01)throw Error('UNKNOWN_USAGE');
     // Persist the paid response before releasing the gate, so a later lesson-cache
     // save failure can recover the exact result instead of requesting it again.
-    if(operationKey){attempt.result=structuredClone(result);attempt.resultDigest=await contentDigest(result);}
+    if(operationKey){attempt.result=structuredClone(result);attempt.resultDigest=await contentDigest({operationKey,kind,result:attempt.result});}
     attempt.status='complete';attempt.costCny=result.usage.costCny;state.status='idle';await save(state);return structuredClone(result);
    }catch(error){
     if(error.message==='CANCELLED'){attempt.status='cancelled';attempt.costCny=0;state.status='idle';await save(state);throw error;}

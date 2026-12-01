@@ -13,6 +13,25 @@ test('new online calls preserve the shared ledger and account for generation plu
  const b=JSON.parse(await readFile(join(d,'budget.json'),'utf8'));assert.equal(b.reservations.length,2);assert.equal(b.reservedCny,0.02);
  const s=JSON.parse(await readFile(join(d,'online-paygate.json'),'utf8'));assert.equal(s.status,'idle');assert.equal(s.attempts.length,2);
 }));
+for(const scenario of ['changed key: original request','changed key: redirected request','changed kind: original request','changed kind: redirected request','missing key','missing result']){
+ test('receipt binding corruption blocks before reuse or another reservation: '+scenario,()=>fixture(async d=>{
+  const operationKey='a'.repeat(64),redirectedKey='b'+'a'.repeat(63);let calls=0;
+  const call=async reserve=>{calls++;await reserve(0.01);return {lesson:{text:'operation A'},usage:{costCny:0.001}};};
+  await createPaidGate(d).run('generate',call,{operationKey});
+  const file=join(d,'online-paygate.json'),s=JSON.parse(await readFile(file));
+  if(scenario.startsWith('changed key'))s.attempts[0].operationKey=redirectedKey;
+  else if(scenario.startsWith('changed kind'))s.attempts[0].kind='review';
+  else if(scenario==='missing key')delete s.attempts[0].operationKey;
+  else delete s.attempts[0].result;
+  await writeFile(file,JSON.stringify(s));
+  const key=scenario==='changed key: redirected request'?redirectedKey:operationKey;
+  const kind=scenario==='changed kind: redirected request'?'review':'generate';
+  await assert.rejects(()=>createPaidGate(d).run(kind,call,{operationKey:key}),/GENERATION_BLOCKED/);
+  assert.equal(JSON.parse(await readFile(file)).status,'blocked');
+  await assert.rejects(()=>createPaidGate(d).run('generate',call,{operationKey:'c'.repeat(64)}),/GENERATION_BLOCKED/);
+  assert.equal(calls,1);assert.equal(JSON.parse(await readFile(join(d,'budget.json'))).reservations.length,1);
+ }));
+}
 test('legacy blocked/running state and shared run lock prevent switching paid entrypoints',()=>fixture(async d=>{
  let calls=0;const call=async reserve=>{calls++;await reserve(0.01);return {usage:{costCny:0.001}};};
  for(const status of ['blocked','running']){await writeFile(join(d,'run-state.json'),JSON.stringify({schema:1,task:'v012-20261130',status,results:[]}));await assert.rejects(()=>createPaidGate(d).run('generate',call),/GENERATION_BLOCKED/);}
