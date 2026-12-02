@@ -3,6 +3,13 @@ import {createLessonService} from './lesson-service.mjs';import {createLessonSto
 const candidate={entryId:'ice',senseId:'ice#1',headword:'ice',partOfSpeech:'noun',definition:'water frozen solid',pronunciations:[{ipa:'aɪs',accent:'US',audioId:'ice00001',url:'https://media.merriam-webster.com/audio/prons/en/us/mp3/i/ice00001.mp3'}]};
 const generated={status:'review_required',usage:{costCny:0.001},lesson:{word:'ice',partOfSpeech:'noun',definitionEn:'Water frozen solid.',definitionZh:'冰',cueEn:'Water frozen solid.',targetSense:'冰',examples:[{en:'The ice melted.',zh:'冰融化了。'},{en:'Put ice in the glass.',zh:'杯里放冰。'},{en:'There is ice outside.',zh:'外面有冰。'}],usage:[{en:'a piece of ice',zh:'一块冰'}],forms:[],confusion:[],explanationZh:'表示物质时通常不可数。'}};
 async function fixture(fn){const dir=await mkdtemp(join(tmpdir(),'lesson-service-'));try{await fn(createLessonStore(join(dir,'cache.json')));}finally{await rm(dir,{recursive:true,force:true});}}
+test('changed review version does not reuse a prior draft verdict, while same version reuses its decision',()=>fixture(async store=>{
+ let reviews=0;const options={store,policyVersion:'review-version-test',inspect:async()=>({candidates:[candidate]}),generate:async()=>generated,
+  review:async()=>{reviews++;return {approved:false,issues:[{field:'examples',reasonZh:'测试需核对',suggestionZh:'测试建议'}]};},revise:async()=>generated};
+ await createLessonService({...options,reviewVersion:'old'}).lookup('ice');assert.equal(reviews,1);
+ await createLessonService({...options,reviewVersion:'old'}).lookup('ice');assert.equal(reviews,1);
+ await createLessonService({...options,reviewVersion:'new'}).lookup('ice');assert.equal(reviews,2);
+}));
 test('rejected draft is revised once, independently reviewed again, and restart reuses the admitted correction',()=>fixture(async store=>{
  let generations=0,revisions=0,reviews=0;const corrected={...generated,lesson:{...generated.lesson,explanationZh:'通常不可数；用 a piece of 表示一块。'}};
  const options={store,policyVersion:'revision-test',inspect:async()=>({candidates:[candidate]}),generate:async()=>{generations++;return generated;},

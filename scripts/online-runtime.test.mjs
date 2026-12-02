@@ -1,4 +1,15 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,rm,readFile,mkdir,rename} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createOnlineRuntime} from './online-runtime.mjs';import {checkReviewedContent} from '../content.mjs';
+test('explicit no-revision sample never charges a correction after an independent rejection',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'runtime-no-revision-'));try{
+  const candidate={headword:'ice',entryId:'ice',senseId:'ice#1',partOfSpeech:'noun',definition:'frozen water',examples:['Ice covered the lake.'],pronunciations:[{ipa:'aɪs',accent:'US',audioId:'ice00001',url:'https://media.merriam-webster.com/audio/prons/en/us/mp3/i/ice00001.mp3'}]};
+  const lesson={status:'candidate',reasonZh:'',word:'ice',targetSense:'frozen water',partOfSpeech:'noun',cueEn:'Frozen water.',definitionEn:'Frozen water.',definitionZh:'冰',examples:[{en:'The ice melted.',zh:'冰化了。'},{en:'Put ice in the glass.',zh:'杯里放冰。'},{en:'Ice covers the lake.',zh:'湖面结冰。'}],usage:[{en:'a piece of ice',zh:'一块冰'}],forms:[],confusion:[],explanationZh:'通常不可数。'};
+  let calls=0;const origin='http://127.0.0.1:8811',runtime=await createOnlineRuntime({directory:dir,origin,admissionApproved:true,allowRevision:false,inspect:async()=>({candidates:[candidate]}),config:{apiKey:'TEST',baseUrl:'https://test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',model:'qwen3.7-flash-2026-07-15'},fetcher:async(url,r)=>{calls++;const input=JSON.parse(JSON.parse(r.body).messages[1].content);assert(calls<=2);if(calls===1)assert.deepEqual(input.dictionaryContext.examples,candidate.examples);return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(calls===1?lesson:{verdict:'rejected',issues:[{field:'explanationZh',reasonZh:'测试拒绝',suggestionZh:'测试需核对'}]})}}],usage:{prompt_tokens:100,completion_tokens:50}});}});
+  const req=()=>new Request(origin+'/api/lookup',{method:'POST',headers:{Origin:origin},body:JSON.stringify({word:'ice',wordId:'id',requestId:'r'})});
+  assert.equal((await (await runtime.handler(req())).json()).status,'review_required');
+  assert.equal((await (await runtime.handler(req())).json()).status,'review_required');
+  assert.equal(calls,2);assert.equal(JSON.parse(await readFile(join(dir,'budget.json'))).reservations.length,2);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
 test('live runtime requires explicit A policy, signs independently approved material, and caches without extra calls',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'online-runtime-'));try{
   const candidate={headword:'ice',entryId:'ice',senseId:'ice#1',partOfSpeech:'noun',definition:'frozen water',pronunciations:[{ipa:'aɪs',accent:'US',audioId:'ice00001',url:'https://media.merriam-webster.com/audio/prons/en/us/mp3/i/ice00001.mp3'}]};

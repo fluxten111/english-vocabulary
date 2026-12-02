@@ -4,6 +4,17 @@ import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {reserveSampleBudget} from './q3b-budget.mjs';
+test('explicit hundred-call extension preserves ninety old reservations and stops at the original yuan ceiling',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'q3b-hundred-'));try{
+  const reservations=Array.from({length:90},(_,i)=>({caseId:'old-'+i,amountCny:0.01}));
+  await writeFile(join(dir,'budget.json'),JSON.stringify({schema:1,task:'v012-20261130',ceilingCny:1,reservedCny:0.9,reservations,authorization:{maxRequests:90,approvalId:'user-20261202-v012-90'}}));
+  const auth={maxRequests:100,approvalId:'user-20261202-v012-100'};
+  await assert.rejects(()=>reserveSampleBudget(dir,'wrong',0.01,{...auth,approvalId:'wrong'}),/BUDGET_APPROVAL_REQUIRED/);
+  for(let i=90;i<100;i++)await reserveSampleBudget(dir,'new-'+i,0.01,auth);
+  await assert.rejects(()=>reserveSampleBudget(dir,'over',0.01,auth),/BUDGET_EXHAUSTED/);
+  const b=JSON.parse(await readFile(join(dir,'budget.json')));assert.deepEqual(b.reservations.slice(0,90),reservations);assert.equal(b.reservedCny,1);assert.equal(b.ceilingCny,1);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
 
 test('persistent sample reservations survive restart, reject repeated cases, and stop at ten',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'q3b-budget-'));

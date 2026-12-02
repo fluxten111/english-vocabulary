@@ -392,7 +392,7 @@ async function probeSentenceFeedback(){
 function renderStudy(){
   const s=db.sessions.find(x=>x.id===active),b=db.batches.find(x=>x.id===s.batchId);
   app.innerHTML=(s.status==='completed'?heading('这一批，练习完成。'):'' )+
-    `<div class="study-layout"><section class="panel study-card"><div class="study-top"><span>第 ${s.group+1} / ${Math.ceil(b.wordIds.length/10)} 组</span><span class="status">已确认位置已保存</span></div><h2 class="lesson-title">${s.status==='completed'?'本次练习回顾':titles[s.phase]}</h2><div id="lesson" class="lesson-body"></div><div id="exitLesson" class="lesson-actions"></div></section>${rail(s)}</div>`;
+    `<div class="study-layout study-reading"><section class="panel study-card"><div class="study-top"><span>第 ${s.group+1} / ${Math.ceil(b.wordIds.length/10)} 组</span><span class="status">已确认位置已保存</span></div><h2 class="lesson-title">${s.status==='completed'?'本次练习回顾':titles[s.phase]}</h2><div id="lesson" class="lesson-body"></div><div id="exitLesson" class="lesson-actions"></div></section></div>`;
   const lesson=$('#lesson');
   button('退出练习',()=>go('home'),$('#exitLesson'),'subtle');
   if(s.status==='completed'){

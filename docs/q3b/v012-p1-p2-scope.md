@@ -1,3 +1,11 @@
+## Latest approved continuation — 2026-12-02
+
+The user authorizes at most five additional repair rounds, stopping once the requirements pass. This does not require five rounds or reset historical counts. In the same PR, remove the study-view right rail and keep a single readable column (maximum1040px, prose76ch), retaining the dashboard, old phases, records, dictionary and DeepSeek integration. Details remain folded by default and separated into sections.
+
+Initial generation must receive bounded dictionary examples; the draft source fingerprint includes those examples. Program checks reject dictionary POS mismatches and fixed-form teaching rows that replace the target with a derivation, without claiming semantic certainty or stemming arbitrary inflections. Independent review checks every row against the same sense and translations. Generation and review versions bind paid receipts and draft decisions separately; existing admitted materials remain reusable. The explicit sample may disable corrections to bound generation plus review to two calls per word. All original candidates, decisions, receipts and ledger history remain.
+
+Only explicit user-20261202-v012-100 extends the shared ledger to100 requests; defaults and the original CNY1 total ceiling remain. Five unseen-word tests have at most ten new requests, no model switch or images. Fresh successful output must pass independent material review without developer rewriting. No merge or deployment. Full CI every round, later-round independent diff and impact review plus Codex Review at the latest head. Historical requirements below apply except where superseded here.
+
 # V0.1.2 P1–P4 — review scope and acceptance
 
 ## Latest approved continuation — 2026-12-02

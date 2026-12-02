@@ -5,7 +5,7 @@ import {prepareLesson} from './prepare-lesson.mjs';
 import {compileReviewedMaterial} from './lesson-material.mjs';
 // Backend orchestration: providers and the admission decision are explicit dependencies.
 // No default reviewer, implicit paid retry, client secret or preselected word whitelist.
-export function createLessonService({inspect,generate,review,revise,store,policyVersion,generationVersion}){
+export function createLessonService({inspect,generate,review,revise,store,policyVersion,generationVersion,reviewVersion='20261201.1'}){
  if(![inspect,generate,review].every(x=>typeof x==='function')||!store||typeof policyVersion!=='string'||!policyVersion.trim())throw Error('ADMISSION_POLICY_REQUIRED');
  const pending=new Map();let queue=Promise.resolve();
  async function prepare(word,signal){
@@ -30,13 +30,13 @@ export function createLessonService({inspect,generate,review,revise,store,policy
   async function decide(material){
    live();
    if(typeof revise!=='function')return review({word,candidate,generated:material},{signal});
-   const key={...identity,version:'decision-20261201.1-'+await contentDigest({candidate,policyVersion,lesson:material.lesson})};
+   const key={...identity,version:'decision-'+reviewVersion+'-'+await contentDigest({candidate,policyVersion,lesson:material.lesson})};
    const row=await store.getOrCreate(key,async()=>{
     live();
     // Migrate only a provably bound old AI rejection, never an unbound prior verdict.
     const dictionary=Object.fromEntries(['entryId','senseId','partOfSpeech','definition'].map(k=>[k,candidate[k]]));
     const old=Object.values((await store.exportBackup()).entries).filter(x=>x.identity.word===word&&x.identity.senseId===candidate.senseId&&x.identity.version.startsWith('review-result-'+fingerprint+'-'));
-    for(const x of old){const d=x.value.decision;
+    for(const x of reviewVersion==='20261201.1'?old:[]){const d=x.value.decision;
      if(d?.approved===false&&d.method==='ai'&&['rejected','uncertain'].includes(d.rawReview?.verdict)&&d.evidence==='independent-ai-review:'+await contentDigest({dictionary,draft:material.lesson,result:d.rawReview}))return {decision:d};
     }
     live();return {decision:await review({word,candidate,generated:material},{signal})};

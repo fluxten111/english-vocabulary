@@ -1,6 +1,6 @@
 import {open,readFile,rename,unlink,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
-const approvedLimit=({maxRequests,approvalId}={})=>maxRequests===60&&approvalId==='user-20261130-v012-60'?60:maxRequests===80&&approvalId==='user-20261202-v012-80'?80:maxRequests===90&&approvalId==='user-20261202-v012-90'?90:0;
+const approvedLimit=({maxRequests,approvalId}={})=>maxRequests===60&&approvalId==='user-20261130-v012-60'?60:maxRequests===80&&approvalId==='user-20261202-v012-80'?80:maxRequests===90&&approvalId==='user-20261202-v012-90'?90:maxRequests===100&&approvalId==='user-20261202-v012-100'?100:0;
 
 // This ledger is outside the repository, shared by all invocations of this sample.
 // Reserving is deliberately irreversible here: an interrupted HTTP call may be billed.

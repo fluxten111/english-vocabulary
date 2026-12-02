@@ -2,6 +2,16 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {inspectLessonQuality} from './lesson-quality.mjs';
 const lesson={word:'record',targetSense:'记录',partOfSpeech:'verb',cueEn:'to store information',definitionEn:'To store information for later use.',definitionZh:'记录信息。',examples:[{en:'Record the date.',zh:'记下日期。'},{en:'We record the meeting.',zh:'我们录制会议。'},{en:'It records the temperature.',zh:'它记录温度。'}],usage:[{en:'record something',zh:'记录某事。'}],forms:[],confusion:[],explanationZh:'作为动词，表示把信息保存下来，以便以后查阅。'};
+test('dictionary POS mismatch and derived-only adjective examples or usages are blocked before semantic approval',()=>{
+ const c={partOfSpeech:'adjective'},draft={...lesson,word:'reliable',partOfSpeech:'adjective',examples:[{en:'She is reliable.',zh:'她很可靠。'},{en:'This is a reliable car.',zh:'这是辆可靠的车。'},{en:'We need a reliable driver.',zh:'我们需要可靠的司机。'}],usage:[{en:'a reliable worker',zh:'可靠的员工'}]};
+ assert.equal(inspectLessonQuality(draft,c).acceptable,true);
+ for(const [patch,code] of [[{partOfSpeech:'noun'},'DICTIONARY_POS_MISMATCH'],[{examples:[draft.examples[0],draft.examples[1],{en:'We value reliability.',zh:'我们重视可靠性。'}]},'TARGET_FORM_REQUIRED'],[{usage:[{en:'rely on someone',zh:'依靠某人'}]},'TARGET_FORM_REQUIRED']]){
+  const q=inspectLessonQuality({...draft,...patch},c);assert.equal(q.acceptable,false);assert(q.issues.some(i=>i.code===code));
+ }
+ const hyphen={...draft,word:'well-known',examples:draft.examples.map((e,i)=>({en:['She is well-known.','A well-known writer arrived.','The place is well-known.'][i],zh:e.zh})),usage:[{en:'a well-known writer',zh:'著名作家'}]};
+ assert.equal(inspectLessonQuality(hyphen,c).acceptable,true);
+ assert.equal(inspectLessonQuality(lesson,{partOfSpeech:'verb'}).acceptable,true,'genuine verb inflection still allowed');
+});
 test('record output with AI IPA is rejected even inside a long Chinese explanation',()=>{
   const r=inspectLessonQuality({...lesson,explanationZh:'动词读音 /rɪˈkɔːd/，名词 /ˈrek.ɔːd/。'});
   assert.equal(r.acceptable,false);assert(r.issues.some(x=>x.code==='GENERATED_PHONETICS'));
