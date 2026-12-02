@@ -1,6 +1,19 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {createLessonStore} from './lesson-store.mjs';import {prepareLesson} from './prepare-lesson.mjs';
 const candidate={entryId:'ice',senseId:'ice#1',headword:'ice',partOfSpeech:'noun',definition:'frozen water',pronunciations:[{accent:'US',ipa:'aɪs',audioId:'ice00001'}]};
+test('a POS-only dictionary correction gets a separate draft and both versions survive restart',async()=>{
+ const d=await mkdtemp(join(tmpdir(),'prepare-pos-'));try{
+  const file=join(d,'cache.json');let calls=0;
+  const generate=async input=>{calls++;return {status:'review_required',lesson:{word:'ice',partOfSpeech:input.dictionaryContext.partOfSpeech}};};
+  const first=await prepareLesson('ice','冰',{candidate,store:createLessonStore(file),generate});
+  const changed={...candidate,partOfSpeech:'adjective'};
+  const second=await prepareLesson('ice','冰',{candidate:changed,store:createLessonStore(file),generate});
+  assert.equal(second.value.generated.lesson.partOfSpeech,'adjective');assert.equal(calls,2);
+  assert.notDeepEqual(first.identity,second.identity);
+  assert.deepEqual(await prepareLesson('ice','冰',{candidate:changed,store:createLessonStore(file),generate}),second);
+  assert.deepEqual(await prepareLesson('ice','冰',{candidate,store:createLessonStore(file),generate}),first);assert.equal(calls,2);
+ }finally{await rm(d,{recursive:true,force:true});}
+});
 test('initial generation receives bounded dictionary examples and changed evidence creates a distinct draft',async()=>{
  const d=await mkdtemp(join(tmpdir(),'prepare-evidence-'));try{
   const store=createLessonStore(join(d,'cache.json'));let calls=0;
