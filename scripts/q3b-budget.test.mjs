@@ -42,3 +42,32 @@ test('explicit 60-request authorization preserves old reservations and still enf
     assert.equal(after.authorization.approvalId,authorization.approvalId);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('additional twenty calls require exact new authorization, preserve old sixty, and stop at eighty',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'q3b-eighty-'));
+ const original={maxRequests:60,approvalId:'user-20261130-v012-60'},expanded={maxRequests:80,approvalId:'user-20261202-v012-80'};
+ try{
+  const reservations=Array.from({length:60},(_,i)=>({caseId:'old-'+i,amountCny:0.01,at:'2026-12-01'}));
+  await writeFile(join(dir,'budget.json'),JSON.stringify({schema:1,task:'v012-20261130',ceilingCny:1,reservedCny:0.6,reservations,authorization:original}));
+  await assert.rejects(()=>reserveSampleBudget(dir,'unauthorized',0.01,{...expanded,approvalId:'wrong'}),/BUDGET_APPROVAL_REQUIRED/);
+  await assert.rejects(()=>reserveSampleBudget(dir,'old-limit',0.01,original),/BUDGET_EXHAUSTED/);
+  for(let i=60;i<80;i++)await reserveSampleBudget(dir,'new-'+i,0.01,expanded);
+  await assert.rejects(()=>reserveSampleBudget(dir,'over',0.01,expanded),/BUDGET_EXHAUSTED/);
+  const after=JSON.parse(await readFile(join(dir,'budget.json')));
+  assert.deepEqual(after.reservations.slice(0,60),reservations);assert.equal(after.reservedCny,0.8);assert.equal(after.ceilingCny,1);
+  assert.deepEqual(after.authorization,expanded);
+  await assert.rejects(()=>reserveSampleBudget(dir,'default-limit',0.01),/BUDGET_EXHAUSTED/);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+test('explicit ninety-call quality revalidation retains all eighty-call history and stops at ninety',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'q3b-ninety-'));try{
+  const reservations=Array.from({length:78},(_,i)=>({caseId:'prior-'+i,amountCny:0.01,at:'2026-12-02'}));
+  await writeFile(join(dir,'budget.json'),JSON.stringify({schema:1,task:'v012-20261130',ceilingCny:1,reservedCny:0.78,reservations,authorization:{maxRequests:80,approvalId:'user-20261202-v012-80'}}));
+  const authorization={maxRequests:90,approvalId:'user-20261202-v012-90'};
+  await assert.rejects(()=>reserveSampleBudget(dir,'wrong',0.01,{...authorization,approvalId:'wrong'}),/BUDGET_APPROVAL_REQUIRED/);
+  for(let i=78;i<90;i++)await reserveSampleBudget(dir,'quality-'+i,0.01,authorization);
+  await assert.rejects(()=>reserveSampleBudget(dir,'over',0.01,authorization),/BUDGET_EXHAUSTED/);
+  const after=JSON.parse(await readFile(join(dir,'budget.json')));assert.deepEqual(after.reservations.slice(0,78),reservations);
+  assert.equal(after.reservedCny,0.9);assert.equal(after.ceilingCny,1);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

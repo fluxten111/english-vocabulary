@@ -1,5 +1,13 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createHash} from 'node:crypto';import {createPaidGate} from './paid-gate.mjs';
 async function fixture(fn){const d=await mkdtemp(join(tmpdir(),'paid-gate-'));try{await fn(d);}finally{await rm(d,{recursive:true,force:true});}}
+test('online gate forwards only explicit extra-twenty authorization without resetting sixty previous reservations',()=>fixture(async d=>{
+ const reservations=Array.from({length:60},(_,i)=>({caseId:'old-'+i,amountCny:0.01}));
+ await writeFile(join(d,'budget.json'),JSON.stringify({schema:1,task:'v012-20261130',ceilingCny:1,reservedCny:0.6,reservations,authorization:{maxRequests:60,approvalId:'user-20261130-v012-60'}}));
+ const budgetAuthorization={maxRequests:80,approvalId:'user-20261202-v012-80'};
+ await createPaidGate(d,{budgetAuthorization}).run('generate',async reserve=>{await reserve(0.01);return {usage:{costCny:0.001}};});
+ const after=JSON.parse(await readFile(join(d,'budget.json')));assert.equal(after.reservations.length,61);assert.deepEqual(after.reservations.slice(0,60),reservations);
+ assert.equal(after.authorization.approvalId,budgetAuthorization.approvalId);
+}));
 test('completed operation receipts survive restart, bind exact operation, and reject corrupted result',()=>fixture(async d=>{
  const operationKey='a'.repeat(64);let calls=0;const call=async reserve=>{calls++;await reserve(0.01);return {lesson:{text:'已生成的内容'},usage:{costCny:0.001}};};
  const first=await createPaidGate(d).run('generate',call,{operationKey});first.lesson.text='caller mutation';

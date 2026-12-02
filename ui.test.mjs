@@ -30,7 +30,11 @@ async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=fa
     append(...items){this.children.push(...items)},replaceChildren(...items){this.children=[];this.append(...items)},focus(){},scrollIntoView(){anchors.push(key)},addEventListener(){},classList:{toggle(){}},setAttribute(){},removeAttribute(){},
     insertAdjacentHTML(pos,text){html+=text;if(text.includes('id="spelling"'))nodes.set('#spelling',make('#spelling'));if(text.includes('id="sentence"'))nodes.set('#sentence',make('#sentence'));},
   }};
-  const document={hidden:false,addEventListener(){},createTextNode(text){return {textContent:text}},querySelector(key){if(key==='#sentenceFeedback'){const find=n=>n.id==='sentenceFeedback'?n:(n.children||[]).map(find).find(Boolean);return [...nodes.values()].map(find).find(Boolean)||null;}if(['#spelling','#sentence','#resumePrepared'].includes(key))return nodes.get(key)||null;if(!nodes.has(key))nodes.set(key,make(key));return nodes.get(key)},querySelectorAll(){return[]},createElement(){return make('button')}};
+  const document={hidden:false,addEventListener(){},createTextNode(text){return {textContent:text}},querySelector(key){if(key==='#meaningImage'){
+    // A query must not invent an image before its markup is inserted.
+    const contains=n=>!!n&&(n.innerHTML?.includes('id="meaningImage"')||(n.children||[]).some(contains));
+    if(!contains(nodes.get('#lesson')))return null;
+  }if(key==='#sentenceFeedback'){const find=n=>n.id==='sentenceFeedback'?n:(n.children||[]).map(find).find(Boolean);return [...nodes.values()].map(find).find(Boolean)||null;}if(['#spelling','#sentence','#resumePrepared'].includes(key))return nodes.get(key)||null;if(!nodes.has(key))nodes.set(key,make(key));return nodes.get(key)},querySelectorAll(){return[]},createElement(){return make('button')}};
   let feedbackHashCalls=0,reportStarted;const feedbackStarted=new Promise(resolve=>reportStarted=resolve);
   const mockFetch=async(url,options)=>{if(url.endsWith('/health'))return new Response(JSON.stringify({configured:true,qualityApproved:true}));const pending=feedbackService(JSON.parse(options.body),options);reportStarted();return new Response(JSON.stringify(await pending));};
   const ctx=vm.createContext({...core,...content,...feedback,sentenceFeedbackConfig:{enabled:!!feedbackService,apiBase:feedbackService?'https://feedback.test':''},createFeedbackClient:options=>feedback.createFeedbackClient({...options,fetcher:mockFetch}),fetch:mockFetch,feedbackRequest:async(...args)=>{if(feedbackService)await new Promise(resolve=>setTimeout(resolve,++feedbackHashCalls===1?20:100));return feedback.feedbackRequest(...args);},AbortController,console,document,structuredClone,
@@ -56,6 +60,22 @@ async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=fa
   const button=text=>{const all=[];const walk=n=>{all.push(n);for(const c of n.children||[])walk(c)};walk(nodes.get('#lesson'));return all.find(n=>n.textContent===text)};
   return{ctx,nodes,audios,ownAudios,db,contents,pendingAuditHtml,reviews,button,scrolls,anchors,feedbackStarted,feedbackDone:()=>Promise.all(ctx.__feedbackTasks),element:pred=>{const walk=n=>pred(n)?n:(n.children||[]).map(walk).find(Boolean);return walk(nodes.get('#lesson'));},get preparer(){return preparer},get rootWrites(){return rootWrites},state:()=>JSON.parse(vm.runInContext('JSON.stringify(db)',ctx)),run:code=>{const value=vm.runInContext(code,ctx);flushPlayback();return value}};
 }
+test('teach header keeps the working dictionary controls with word identity and preserves hidden answers elsewhere',async()=>{
+ const t=await setup({phase:'teach',lessonForm:'apple'});
+ const header=t.element(n=>n.className==='teaching-header');assert(header,'word and playback belong in one header');
+ assert(header.children.some(n=>n.className==='word-heading'&&n.innerHTML.includes('apple')));
+ const meta=header.children.find(n=>n.className==='lesson-meta');assert(meta);
+ const audio=meta.children.find(n=>n.className==='audio-controls');assert(audio);
+ const play=audio.children.find(n=>n.textContent==='播放词典录音');assert(play);await play.onclick();
+ assert(t.audios.length>0);assert.equal(t.state().sessions[0].phase,'teach');
+ for(const phase of ['sound','pronounce','spell']){const other=await setup({phase});assert.equal(other.element(n=>n.className==='teaching-header'),undefined);}
+});
+test('legacy teach image failure hides the image, while an old handler cannot affect a later phase',async()=>{
+ const t=await setup({phase:'teach',lessonForm:'apple'}),image=t.ctx.document.querySelector('#meaningImage');
+ assert(image);assert.equal(typeof image.onerror,'function');const late=image.onerror;
+ image.onerror();assert.equal(image.hidden,true);assert.equal(image.onerror,null);
+ image.hidden=false;t.run("perform('next')");late();assert.equal(image.hidden,false,'late image failure belongs to the old phase');
+});
 test('R5: result gives colored plain-language problems and has no correction choices',async()=>{
  const t=await setup();t.run("active=null;location.hash='#new';draft='pear；youuu、pear     ice、bear/ice';render()");
  await t.nodes.get('#check').onclick();

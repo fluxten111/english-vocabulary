@@ -3,7 +3,8 @@ import {join,relative,isAbsolute} from 'node:path';import {fileURLToPath} from '
 import {reserveSampleBudget} from './q3b-budget.mjs';
 import {createHash} from 'node:crypto';
 import {contentDigest} from '../content.mjs';
-export function createPaidGate(directory,{legacyReconciliation}={}){
+export function createPaidGate(directory,{legacyReconciliation,budgetAuthorization={maxRequests:60,approvalId:'user-20261130-v012-60'}}={}){
+ const authorization={...budgetAuthorization};
  let queue=Promise.resolve();
  async function runOne(kind,call,signal,operationKey){
   const live=()=>{if(signal?.aborted)throw Error('CANCELLED');};live();
@@ -60,7 +61,7 @@ export function createPaidGate(directory,{legacyReconciliation}={}){
     live();const result=await call(async amount=>{
      live();
      if(reserved)throw Error('DOUBLE_RESERVATION');
-     await reserveSampleBudget(dir,attempt.id,amount,{maxRequests:60,approvalId:'user-20261130-v012-60'});reserved=true;
+     await reserveSampleBudget(dir,attempt.id,amount,authorization);reserved=true;
      live();
     });
     if(!reserved||!Number.isFinite(result?.usage?.costCny)||result.usage.costCny<0||result.usage.costCny>0.01)throw Error('UNKNOWN_USAGE');

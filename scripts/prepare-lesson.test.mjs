@@ -11,3 +11,14 @@ test('dictionary-bound generation is single flight and reused without a second p
 test('no matching dictionary audio or wrong headword never causes a paid generation',async()=>{
  for(const c of [{...candidate,headword:'water'},{...candidate,pronunciations:[]}])await assert.rejects(()=>prepareLesson('ice','冰',{candidate:c,generate:()=>assert.fail('must not call')}),/DICTIONARY_MATERIAL_REQUIRED/);
 });
+test('an explicit changed generation prompt gets a separate draft; restarting the same version does not reroll',async()=>{
+ const d=await mkdtemp(join(tmpdir(),'prepare-version-'));try{
+  const store=createLessonStore(join(d,'cache.json'));let calls=0;
+  const options={candidate,store,generate:async()=>({status:'review_required',lesson:{word:'ice',draft:++calls}})};
+  const old=await prepareLesson('ice','冰',options);
+  const revised=await prepareLesson('ice','冰',{...options,generationVersion:'20261202.1'});
+  assert.equal(old.value.generated.lesson.draft,1);assert.equal(revised.value.generated.lesson.draft,2);
+  assert.deepEqual(await prepareLesson('ice','冰',{...options,generationVersion:'20261202.1'}),revised);assert.equal(calls,2);
+  assert.deepEqual(await store.get(old.identity),old);
+ }finally{await rm(d,{recursive:true,force:true});}
+});

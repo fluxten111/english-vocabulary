@@ -5,7 +5,7 @@ import {prepareLesson} from './prepare-lesson.mjs';
 import {compileReviewedMaterial} from './lesson-material.mjs';
 // Backend orchestration: providers and the admission decision are explicit dependencies.
 // No default reviewer, implicit paid retry, client secret or preselected word whitelist.
-export function createLessonService({inspect,generate,review,revise,store,policyVersion}){
+export function createLessonService({inspect,generate,review,revise,store,policyVersion,generationVersion}){
  if(![inspect,generate,review].every(x=>typeof x==='function')||!store||typeof policyVersion!=='string'||!policyVersion.trim())throw Error('ADMISSION_POLICY_REQUIRED');
  const pending=new Map();let queue=Promise.resolve();
  async function prepare(word,signal){
@@ -23,7 +23,7 @@ export function createLessonService({inspect,generate,review,revise,store,policy
    await checkReviewedContent({normalized:word},existing.value.content,[existing.value.record]);
    return structuredClone(existing.value);
   }
-  const draft=await prepareLesson(word,candidate.definition,{candidate,store,generate:input=>{live();return generate(input,{signal});}});
+  const draft=await prepareLesson(word,candidate.definition,{candidate,store,generationVersion,generate:input=>{live();return generate(input,{signal});}});
   live();
   let generated=draft.value.generated;
   if(generated.status!=='review_required')return {status:'review_required',reason:'生成内容未通过质量检查，保留词表，未进入学习。'};

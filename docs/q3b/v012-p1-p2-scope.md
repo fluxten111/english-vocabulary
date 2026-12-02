@@ -1,5 +1,15 @@
 # V0.1.2 P1–P4 — review scope and acceptance
 
+## Latest approved continuation — 2026-12-02
+
+Superseding additional authorization: after independent material review found selected-sense/POS drift, user explicitly approved cumulative90 calls (user-20261202-v012-90), still CNY1. Preserve all previous reservations and material versions. Prompt20261202.2 confines every usage/detail field to the selected sense, puts derived words in forms only, and distinguishes personal first awareness from universal novelty. A separate explicit admission policy version prepares/reviews all five again without overwriting earlier ready records; defaults remain unchanged. The earlier Qwen-approved five are NOT quality acceptance evidence: independent review identified umbrella abstract usage, patient derived-noun usage, discover narrowed definition/wrong sense. No developer-authored replacement or bypass of the independent-review gate.
+
+Only revise teaching-card/detail/waiting layout: word/IPA/audio together at top, reduce empty space while retaining stable playback status slots, independently expandable detail groups, clear bilingual examples. Keep right learning rail and old phases/history/dictation hiding intact. Five previously ungenerated words may use at most 20 additional text requests and CNY0.20 reservations: explicit approval user-20261202-v012-80 extends the shared task ledger to 80 calls, retaining the original 60 entries and CNY1 ceiling. Defaults10/60 do not silently expand. No images, merge or deployment. Real new words must pass the unchanged dictionary/program/independent-review gates; report any rejection without manufacturing approval. Current PR already has R1/R2 whole-repository evidence; subsequent review focuses on this diff and affected paths, with full CI every round.
+
+The fresh-word test exposed a draft using a derived noun instead of the requested adjective and unsupported negative grammar contrasts. Generation prompt20261202.1 explicitly requires the target headword/genuine same-POS inflection in examples and two common affirmative usage patterns. Draft cache and paid-operation receipt keys include this explicit generation version; unchanged versions do not reroll, old drafts/decisions stay, and already-ready material is reused before generation regardless of prompt upgrades. Quality/admission policy and independent-review prompt are unchanged. The approved remaining requests were used for the changed prompt; no developer-authored word-specific replacement or forged approval.
+
+Review-found legacy teach image regression: bind image failure handler after all phase markup is inserted, retaining sameAttempt ownership. Reproduction must model image absence before insertion and verify hiding plus stale callbacks after phase change. This is repair batch1 of this new scope, not a reset of previous counts.
+
 User approved the MD3 V0.1.2 roadmap on 2026-11-30. This PR is a partial milestone,
 not the complete version. Retain the existing site URL and learning phases. The user explicitly requested continuing through an operable preview. Only the teaching card gains translated examples and collapsed detailed text.
 

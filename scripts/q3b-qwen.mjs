@@ -3,6 +3,7 @@ import {norm} from '../core.mjs';
 import {inspectLessonQuality} from '../lesson-quality.mjs';
 
 export const SAMPLE_MODEL='qwen3.7-flash-2026-07-15';
+export const GENERATION_PROMPT_VERSION='20261202.2';
 export const RESERVATION_CNY=0.01;
 const MAX_OUTPUT_TOKENS=3000;
 // Official Beijing <=32K tier, verified 2026-11-30: CNY / million tokens.
@@ -32,6 +33,18 @@ sound incorrect. A preposition can express either location or transport dependin
 Do not add speculative dialect exceptions, geography facts, rarity claims or pronunciation advice;
 the separate dictionary audio/IPA already teaches pronunciation. Prefer empty confusion/forms to
 vague comparisons. All three examples and collocations must use the selected sense and POS.
+Every example must actually contain the requested headword or a genuine inflected form of it,
+not merely a related derived word. For an adjective, show the adjective, not its noun/adverb.
+Teach two common affirmative usage patterns. Do not introduce questionable "wrong expression"
+contrasts or speculate about whether an awkward alternative could be grammatical. Use ordinary,
+concrete situations and concise clauses; preserve the selected sense instead of adding restrictions.
+The same sense/POS restriction applies to ALL usage rows and detailed explanation, not only examples.
+Do not add metaphorical/extended senses of the target word to a concrete-sense lesson. Put genuine
+derived words only in forms with their own POS clearly stated; never use them as target-word usage.
+An individual's first experience is not a first discovery in human history: do not turn personal
+learning or awareness into a claim that nobody previously knew something. Keep definitions faithful.
+Each usage row must demonstrate the target form/inflection in its selected sense. If doubtful,
+omit that row; two accurate, explained common patterns are better than broad coverage across senses.
 cueEn is a short hint that must not contain the target spelling. Mark mnemonics as mnemonics.
 If you cannot support the requested sense, return status uncertain and explain why in reasonZh.
 All generated materials are unreviewed candidates; never return checked or ready.`;

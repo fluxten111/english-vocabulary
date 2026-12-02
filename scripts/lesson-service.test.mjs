@@ -9,7 +9,7 @@ test('rejected draft is revised once, independently reviewed again, and restart 
   review:async({generated:g})=>{reviews++;return {approved:g.lesson.explanationZh===corrected.lesson.explanationZh,method:'ai',issues:g.lesson.explanationZh===generated.lesson.explanationZh?[{field:'explanationZh',reasonZh:'缺少量词说明',suggestionZh:'补充计量方式'}]:[],reviewedBy:'TEST independent',reviewedAt:'2026-12-01T00:00:00Z',evidence:'TEST'};},
   revise:async input=>{revisions++;assert.equal(input.revision.draft.explanationZh,generated.lesson.explanationZh);assert.equal(input.revision.issues[0].field,'explanationZh');return corrected;}};
  const value=await createLessonService(options).lookup('ice');assert.equal(value.status,'ready');assert.equal(value.content.details.explanationZh,corrected.lesson.explanationZh);assert.equal(value.record.method,'ai');
- assert.deepEqual(await createLessonService(options).lookup('ice'),value);assert.deepEqual([generations,revisions,reviews],[1,1,2]);
+ assert.deepEqual(await createLessonService({...options,generationVersion:'new-prompt-keeps-ready'}).lookup('ice'),value);assert.deepEqual([generations,revisions,reviews],[1,1,2]);
  assert(Object.values((await store.exportBackup()).entries).some(x=>x.value.generated?.lesson.explanationZh===generated.lesson.explanationZh));
 }));
 test('a failed correction stays blocked without paid rerolls after restart; cancellation prevents correction',()=>fixture(async store=>{
@@ -35,6 +35,16 @@ test('new dictionary word traverses generation and explicit independent review o
  let generations=0,reviews=0;const options={store,inspect:async()=>({candidates:[candidate]}),generate:async()=>{generations++;return generated;},review:async()=>{reviews++;return {approved:true,reviewedBy:'TEST independent reviewer',evidence:'TEST ONLY',reviewedAt:'2026-11-30T10:00:00Z'};},policyVersion:'test-only'};
  const service=createLessonService(options);const [a,b]=await Promise.all([service.lookup('ice'),service.lookup('ice')]);assert.equal(a.status,'ready');assert.equal(b.content.reviewId,a.content.reviewId);
  assert.equal(generations,1);assert.equal(reviews,1);assert.deepEqual(await createLessonService(options).lookup('ice'),a);assert.equal(generations,1);assert.equal(reviews,1);
+}));
+test('explicit admission policy revision preserves prior material and independently prepares a new version',()=>fixture(async store=>{
+ let generations=0,reviews=0;
+ const options={store,inspect:async()=>({candidates:[candidate]}),generate:async()=>{generations++;return generated;},
+  review:async()=>{reviews++;return {approved:true,reviewedBy:'TEST',reviewedAt:'2026-12-02T00:00:00Z',evidence:'TEST'};}};
+ const old=await createLessonService({...options,policyVersion:'policy-one'}).lookup('ice');
+ const revised=await createLessonService({...options,policyVersion:'policy-two',generationVersion:'new-generation'}).lookup('ice');
+ assert.equal(old.status,'ready');assert.equal(revised.status,'ready');assert.deepEqual([generations,reviews],[2,2]);
+ await createLessonService({...options,policyVersion:'policy-two',generationVersion:'new-generation'}).lookup('ice');assert.deepEqual([generations,reviews],[2,2]);
+ assert.equal(Object.values((await store.exportBackup()).entries).filter(x=>x.value.status==='ready').length,2);
 }));
 test('unknown words and missing exact audio never spend generation budget',()=>fixture(async store=>{
  for(const c of [[],[{...candidate,pronunciations:[]}],[{...candidate,headword:'water'}]]){

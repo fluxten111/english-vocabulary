@@ -34,3 +34,46 @@ html{scrollbar-gutter:stable}@supports not (scrollbar-gutter:stable){html{overfl
 .lesson-details{margin:14px 0;padding:12px 16px;border:1px solid var(--line,#dfe5d8);border-radius:12px;background:#f6f8f2;overflow-wrap:anywhere;font-size:1rem;color:var(--ink,#24392f)}.lesson-details summary{cursor:pointer;color:var(--green,#285b45);font-weight:600;min-height:28px}.lesson-details h4{margin:18px 0 8px;font-size:1rem}.lesson-details ul{padding-left:22px}.lesson-details li{margin:10px 0;line-height:1.6}.lesson-example-translation{color:#59665b;line-height:1.6}#lesson .lesson-details p,#lesson .lesson-details li,#lesson .lesson-details summary{font-size:1rem;line-height:1.7;color:var(--ink,#24392f)}
 .study-card.is-waiting{min-height:0}.study-card.is-waiting .lesson-body{flex:0}.is-waiting .waiting{text-align:left;padding:18px 0 8px}.is-waiting .waiting h2{font-size:19px}.is-waiting .waiting p{max-width:none;margin:8px 0;font-size:15px;line-height:1.7}.is-waiting #waitingActions{margin:10px 0}.is-waiting .preparation{margin-top:12px;background:var(--soft);border-color:#d4e1cb}.is-waiting .preparation p,.is-waiting .preparation button,.is-waiting .preparation-items summary{font-size:14px}.is-waiting .lesson-actions{margin-top:16px;padding-top:12px}.is-waiting #waitingActions button[hidden]{display:none}
 .teaching-overview .word-heading{margin:18px 0 8px;display:flex;align-items:baseline;gap:18px;flex-wrap:wrap}.teaching-overview .word-heading .answer{margin:0;font-size:36px;line-height:1.25}.teaching-overview .lesson-word-class{font-size:13px;color:var(--green);margin:10px 0 4px}.teaching-overview .lesson-translation{display:block;margin:4px 0 10px;font-size:20px;font-weight:600;line-height:1.6;color:var(--ink)}.teaching-overview .lesson-definition{font-size:18px;line-height:1.65;margin:8px 0 20px}.teaching-example{padding:16px 18px;border-left:3px solid #85a77c;background:#f6f8f2;border-radius:0 12px 12px 0;margin:16px 0}.teaching-example h4{margin:0 0 10px;color:var(--green);font-size:14px}.teaching-overview .teaching-example .lesson-example{font-size:18px;line-height:1.65;margin:0}.teaching-overview .teaching-example .lesson-example-translation{font-size:16px;margin:8px 0 0}.teaching-overview .lesson-usage{font-size:16px;line-height:1.65}.teaching-overview .lesson-details{margin-top:22px;background:#fff}.teaching-overview .lesson-details li{padding:10px 0;border-bottom:1px solid var(--line)}.teaching-overview .lesson-details li:last-child{border:0}.teaching-overview .lesson-details ul{list-style:none;padding:0}.teaching-overview .lesson-details h4{padding-top:12px;color:var(--green)}.content-quality-notice{font-size:13px;line-height:1.6;color:#59665b;border-left:3px solid #b8cbb0;padding-left:10px;margin:10px 0}
+
+/* 2026-12-02: local teaching and waiting layout; learning rail stays unchanged. */
+#lesson.teaching-lesson .teaching-header{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,240px);gap:18px;align-items:start;padding:8px 0 16px;border-bottom:1px solid var(--line)}
+#lesson.teaching-lesson .word-heading{display:block;margin:0;min-width:0}
+#lesson.teaching-lesson .word-heading .answer{font-size:34px;line-height:1.2;margin:0 0 8px;overflow-wrap:anywhere}
+#lesson.teaching-lesson .lesson-ipa{font-size:16px;line-height:1.5;margin:0}
+#lesson.teaching-lesson .lesson-word-class{font-size:13px;margin:6px 0 0}
+#lesson.teaching-lesson .lesson-meta{display:grid;gap:4px;min-width:0}
+#lesson.teaching-lesson .lesson-meta>.lesson-source{order:3;font-size:12px;line-height:1.4;margin:0}
+#lesson.teaching-lesson .lesson-meta .audio-controls{order:1;width:100%;margin:0;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+#lesson.teaching-lesson .media-status{order:2;font-size:12px;line-height:1.4;min-block-size:2.8em;margin:0}
+#lesson.teaching-lesson .content-quality-notice{margin:12px 0;font-size:12px;line-height:1.6}
+#lesson.teaching-lesson .lesson-translation{font-size:19px;line-height:1.55;margin:14px 0 8px}
+#lesson.teaching-lesson .lesson-definition{font-size:17px;line-height:1.65;margin:8px 0 16px;color:#425349}
+#lesson.teaching-lesson .teaching-example{padding:14px 16px;margin:16px 0;border-left-width:3px}
+#lesson.teaching-lesson .teaching-example .lesson-example{font-size:17px;line-height:1.65}
+#lesson.teaching-lesson .lesson-example-translation{font-size:15px;line-height:1.65;margin-top:8px}
+#lesson.teaching-lesson .lesson-details{padding:0 16px;margin:18px 0;background:#fafbf8}
+#lesson.teaching-lesson .lesson-details>summary{padding:12px 0}
+#lesson .lesson-detail-intro{padding:4px 0 14px}
+#lesson .lesson-detail-intro p{white-space:pre-line}
+#lesson .lesson-detail-section{border-top:1px solid var(--line);padding:0}
+#lesson .lesson-detail-section>summary{padding:12px 0;font-size:15px;font-weight:600;color:var(--green)}
+#lesson .lesson-detail-section ul{margin:0;padding:0 0 8px;list-style:none}
+#lesson .lesson-detail-section li{padding:12px 0;margin:0;border-bottom:1px solid var(--line);font-size:16px;line-height:1.7}
+#lesson .lesson-detail-section li:last-child{border-bottom:0}
+#lesson .lesson-detail-section li>span+br+span{color:#59665b}
+#lesson.teaching-lesson .lesson-context,#lesson.teaching-lesson .lesson-sources{margin:8px 0}
+.is-waiting .waiting{padding:16px 18px;margin:12px 0;background:#f6f8f2;border:1px solid var(--line);border-radius:12px}
+.is-waiting .waiting .waiting-position{font-size:12px;color:#66755f;margin:0 0 6px}
+.is-waiting .waiting h2{font-size:20px;line-height:1.5}
+.is-waiting .waiting #waitingMessage{font-size:15px;margin:8px 0 0;line-height:1.65}
+.is-waiting #waitingActions{gap:10px;align-items:center;margin:14px 0}
+.is-waiting .preparation{padding:16px 18px;margin-top:16px;background:#fff}
+@media(max-width:800px){
+ #lesson.teaching-lesson .teaching-header{grid-template-columns:1fr;gap:14px}
+ #lesson.teaching-lesson .lesson-meta{max-width:360px}
+ #lesson.teaching-lesson .lesson-meta .audio-controls{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+ #lesson.teaching-lesson .word-heading .answer{font-size:32px}
+ #lesson.teaching-lesson .lesson-details{padding:0 12px}
+ .is-waiting .waiting,.is-waiting .preparation{padding:14px}
+ .is-waiting #waitingActions{align-items:stretch}
+}

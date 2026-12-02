@@ -406,7 +406,7 @@ function renderStudy(){
   const w=db.words.find(x=>x.id===currentId(db,s)),c=w?.content;
   if(!usable(w,s.phase)){
     document.querySelector('.study-card')?.classList.toggle('is-waiting',true);
-    lesson.innerHTML=`<div class="waiting"><h2 id="waitingTitle">本词内容待补充</h2><p>当前待处理项：<span lang="en">原词表第 ${b.wordIds.indexOf(w?.id)+1} 项</span></p><p id="waitingMessage">当前位置及原词表已保留，待补项不会算作完成。</p></div><div id="waitingActions" class="row"></div>${progressMarkup(s.batchId)}`;
+    lesson.innerHTML=`<div class="waiting"><p class="waiting-position">当前待处理项：原词表第 ${b.wordIds.indexOf(w?.id)+1} 项</p><h2 id="waitingTitle">本词内容待补充</h2><p id="waitingMessage">当前位置及原词表已保留，待补项不会算作完成。</p></div><div id="waitingActions" class="row"></div>${progressMarkup(s.batchId)}`;
     const choose=button('先学本组已就绪词',()=>{const ids=availableGroupIds(db.sessions.find(x=>x.id===active));if(update(d=>deferUnavailable(d,active,ids)))render();},$('#waitingActions'),'primary');
     button('保留词表并返回',()=>go('home'),$('#waitingActions'),'subtle');
     waitingControls={owner:currentPosition(),title:$('#waitingTitle'),message:$('#waitingMessage'),choose};paintWaiting();return;
@@ -415,12 +415,13 @@ function renderStudy(){
   const visual=c.visual?`<figure class="meaning-figure"><img id="meaningImage" src="${escape(c.visual.src)}" alt="${escape(c.visual.alt)}"><figcaption><details><summary>图片来源与许可</summary><span>${escape(c.visual.author)} · <a href="${escape(c.visual.licenseUrl)}" target="_blank" rel="noopener noreferrer">${escape(c.visual.license)}</a> · <a href="${escape(c.visual.sourcePage)}" target="_blank" rel="noopener noreferrer">来源页</a><br>${escape(c.visual.changes)}</span></details></figcaption></figure>`:'';
 
   const meaning=visual?`<div class="meaning-context">${visual}${context}</div>`:context;
-  lesson.innerHTML=(['teach','sentence'].includes(s.phase)?`<details class="lesson-context"><summary>查看情境提示</summary>${meaning}</details>`:meaning)+
+  lesson.classList.toggle('teaching-lesson',s.phase==='teach');
+  lesson.innerHTML=(s.phase==='teach'?'':s.phase==='sentence'?`<details class="lesson-context"><summary>查看情境提示</summary>${meaning}</details>`:meaning)+
     `<p id="mediaStatus" class="media-status" role="status" aria-live="polite"></p>`;
-  const meaningImage=$('#meaningImage');if(meaningImage){const owner=currentPosition();meaningImage.onerror=()=>{if(sameAttempt(currentPosition(),owner)){meaningImage.hidden=true;meaningImage.closest?.('.meaning-context')?.classList.add('no-image');meaningImage.closest?.('.meaning-figure')?.insertAdjacentHTML('afterend','<p class="lesson-help">图片暂不可用，可根据下方情境继续。</p>');meaningImage.onerror=null;}};}
   const meta=document.createElement('div');meta.className='lesson-meta';
   meta.innerHTML=`<p class="status lesson-source">${escape(c.audio.source)} · ${c.audio.accent==='US'?'美音':'英音'}</p>`;lesson.append(meta);
-  if(c.serviceProof?.record.method==='ai'){const notice=document.createElement('p');notice.className='content-quality-notice';notice.textContent='AI生成 · 已通过独立AI审核，未人工审核';lesson.append(notice);}
+  let notice;
+  if(c.serviceProof?.record.method==='ai'){notice=document.createElement('p');notice.className='content-quality-notice';notice.textContent='AI生成 · 已通过独立AI审核，未人工审核';lesson.append(notice);}
   const audio=document.createElement('div');audio.className='audio-controls';meta.append(audio);
   const content=document.createElement('div');content.className='lesson-content';lesson.append(content);
   const controls=document.createElement('div');controls.className='lesson-controls';lesson.append(controls);
@@ -456,12 +457,17 @@ function renderStudy(){
     }
   }else if(s.phase==='teach'){
     content.classList.toggle('teaching-overview',true);
-    content.insertAdjacentHTML('beforeend',`<div class="word-heading"><h3 class="answer" lang="en">${escape(w.surface)}</h3><p class="lesson-ipa">/${escape(c.ipa)}/ <span class="lesson-source">${escape(c.ipaAccent)}</span></p></div>${c.partOfSpeech?`<p class="lesson-word-class">${escape(c.partOfSpeech)} · 本次词义</p>`:''}`);
+    const header=document.createElement('div');header.className='teaching-header';
+    const identity=document.createElement('div');identity.className='word-heading';
+    identity.innerHTML=`<h3 class="answer" lang="en">${escape(w.surface)}</h3><p class="lesson-ipa">/${escape(c.ipa)}/ <span class="lesson-source">${escape(c.ipaAccent)}</span></p>${c.partOfSpeech?`<p class="lesson-word-class">${escape(c.partOfSpeech)} · 本次词义</p>`:''}`;
+    header.append(identity,meta);meta.append($('#mediaStatus'));content.append(header);
+    if(notice)content.append(notice);
     if(c.chinese&&c.chineseSource){
       const translation=document.createElement('p');translation.className='translation lesson-translation';translation.id='lessonTranslation';translation.hidden=false;translation.textContent=c.chinese;content.append(translation);
     }else content.append(document.createTextNode('暂无已核对中文释义'));
     content.insertAdjacentHTML('beforeend',`<p class="lesson-definition" lang="en">${escape(c.definition)}</p><section class="teaching-example"><h4>例句</h4><p class="lesson-example" lang="en">${escape(c.example)}</p>${c.exampleTranslation?`<p class="lesson-example-translation">${escape(c.exampleTranslation)}</p>`:''}</section>${c.usage?`<p class="lesson-usage"><span class="lesson-label">常见搭配</span> ${escape(c.usage)}</p>`:''}`);
     if(c.details)content.insertAdjacentHTML('beforeend',lessonDetailMarkup(c.details));
+    content.insertAdjacentHTML('beforeend',`<details class="lesson-context"><summary>查看情境提示</summary>${meaning}</details>`);
     content.insertAdjacentHTML('beforeend',`<details class="lesson-sources"><summary>内容来源与说明</summary><p class="lesson-source">词性：${escape(c.partOfSpeech||'未提供')}<br>音标：${escape(c.ipaSource)}<br>释义：${escape(c.definitionSource)}<br>例句：${escape(c.exampleSource)}<br>中文：${escape(c.chineseSource||'未提供')}${c.usageSource?'<br>用法：'+escape(c.usageSource):''}<br>音频：${escape(c.audio.license)}</p></details>`);
     button('下一步',()=>perform('next'),controls,'primary');
   }else if(s.phase==='sentence'){
@@ -485,6 +491,7 @@ function renderStudy(){
       button('下一步',()=>perform('next'),controls,'primary');
     }
   }
+  const meaningImage=$('#meaningImage');if(meaningImage){const owner=currentPosition();meaningImage.onerror=()=>{if(sameAttempt(currentPosition(),owner)){meaningImage.hidden=true;meaningImage.closest?.('.meaning-context')?.classList.add('no-image');meaningImage.closest?.('.meaning-figure')?.insertAdjacentHTML('afterend','<p class="lesson-help">图片暂不可用，可根据下方情境继续。</p>');meaningImage.onerror=null;}};}
 }
 $('#settingsPanel').addEventListener('click',e=>{const b=e.target.closest('button[data-go]');if(b)go(b.dataset.go);});
 document.querySelectorAll('.sidebar a').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();go(a.dataset.page||'home');}));
