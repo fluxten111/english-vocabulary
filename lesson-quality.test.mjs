@@ -33,3 +33,14 @@ test('Latin phonetic notations are rejected while normal slashes and hyphens rem
  assert.equal(inspectLessonQuality({...lesson,explanationZh:'请比较 /ju/。'}).acceptable,false);
  assert.equal(inspectLessonQuality({...lesson,explanationZh:'请比较 [ju]。'}).acceptable,false);
 });
+
+test('grammar placeholders in teaching patterns are not mistaken for generated IPA',()=>{
+ for(const placeholder of ['noun','verb','adjective','adverb','pronoun','subject','object']){
+  const value={...lesson,usage:[{en:'record + ['+placeholder+']',zh:'按词性填入相应内容。'}]};
+  assert.equal(inspectLessonQuality(value).acceptable,true,placeholder);
+ }
+ for(const explanationZh of ['音标为 [noun]。','IPA: [verb]','读音 [ju]。','请比较 [rekord]。','请比较 /noun/。','读音写作 [noun]。','发音可记为 [verb]。','英语读音是 pronounced as [object]。']){
+  assert.equal(inspectLessonQuality({...lesson,explanationZh}).acceptable,false,explanationZh);
+ }
+ for(const en of ['pronounced as [noun]','pronunciation is [verb]','IPA [object]'])assert.equal(inspectLessonQuality({...lesson,usage:[{en,zh:'发音提示。'}]}).acceptable,false,en);
+});

@@ -4,7 +4,7 @@ import {inspectLessonQuality} from '../lesson-quality.mjs';
 
 export const SAMPLE_MODEL='qwen3.7-flash-2026-07-15';
 export const PLUS_GENERATION_MODEL='qwen3.7-plus-2026-05-26';
-export const GENERATION_PROMPT_VERSION='20261203.6';
+export const GENERATION_PROMPT_VERSION='20261203.7';
 export const RESERVATION_CNY=0.01;
 export function generationModelFor(config){
  if(config?.plusGenerationApproved!==undefined&&typeof config.plusGenerationApproved!=='boolean')throw Error('INVALID_GENERATION_MODE');
@@ -28,6 +28,7 @@ appropriate usage limitations. Do not pad with repetitive definitions. Forms/con
 All fields ending in Zh must be written in Chinese. Explain a usable grammar pattern with its
 meaning, not just list unrelated words. Do NOT write phonetic transcriptions anywhere, including
 explanationZh: the dictionary supplies them separately. Never invent plural senses or word families.
+Conventional grammar slots such as [noun] or [verb] in usage patterns are allowed.
 For mass nouns explain quantity with a unit; omit rare plurals unless explicitly supported by
 the supplied dictionary sense. Avoid absolute claims such as "always" for food ingredients or
 regional usage. Prefer an empty optional forms/confusion list to a doubtful or irrelevant claim.
