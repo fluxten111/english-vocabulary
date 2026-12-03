@@ -41,6 +41,21 @@ test('structured translation accepts known usage within2400 tokens and stops on 
  await assert.rejects(()=>reviewGeneratedSample(request,{config,approved:true,reserve:async()=>{reserves++;},fetcher:async()=>{calls++;return Response.json({choices:[{finish_reason:'length',message:{content:'{"verdict":'}}],usage:{prompt_tokens:100,completion_tokens:2400}});}}),/INVALID_REVIEW/);
  assert.equal(calls,1);assert.equal(reserves,1);
 });
+test('limited thinking is explicit, translation-only, and bounded including reasoning usage',async()=>{
+ for(const auditMode of ['meaning','translation']){
+  const r=await reviewGeneratedSample({...input,auditMode},{config:{...config,reviewThinking:true},approved:true,reserve:async()=>{},fetcher:async(url,options)=>{
+   const body=JSON.parse(options.body);assert.equal(body.enable_thinking,auditMode==='translation');
+   if(auditMode==='translation'){assert.equal(body.thinking_budget,1024);assert.equal(body.max_completion_tokens,3424);assert.equal(body.max_tokens,undefined);}
+   else{assert.equal(body.max_tokens,1200);assert.equal(body.thinking_budget,undefined);}
+   return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(comparisonFixture({verdict:'approved',issues:[]},auditMode))}}],usage:{prompt_tokens:100,completion_tokens:auditMode==='translation'?3000:50}});
+  }});assert.equal(r.approved,true);
+ }
+ await assert.rejects(()=>reviewGeneratedSample({...input,auditMode:'translation'},{config:{...config,reviewThinking:'true'},approved:true,reserve:()=>assert.fail('invalid mode must not reserve')}),/INVALID_REVIEW_MODE/);
+ for(const tokens of [3434,3435]){
+  const call=()=>reviewGeneratedSample({...input,auditMode:'translation'},{config:{...config,reviewThinking:true},approved:true,reserve:async()=>{},fetcher:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(comparisonFixture({verdict:'approved',issues:[]},'translation'))}}],usage:{prompt_tokens:100,completion_tokens:tokens}})});
+  if(tokens===3434)assert.equal((await call()).usage.outputTokens,tokens);else await assert.rejects(call,/USAGE_EXCEEDS_RESERVATION/);
+ }
+});
 test('every focused review satisfies the provider JSON-object prompt contract',async()=>{
  for(const auditMode of ['meaning','meaning_recheck','translation']){
   const result=await reviewGeneratedSample({...input,auditMode},{config,approved:true,reserve:async()=>{},fetcher:async(url,options)=>{
