@@ -1,3 +1,9 @@
+## 2026-12-03 teaching-card playback feedback
+
+The user accepted manual-test rows2 (detail layout),3 (desktop) and4 (narrow window); row5 manual playback passed but automatic playback on entering/switching teaching cards failed. Preserve those limited acceptance results; no whole-version or merge approval. Teach now must attempt dictionary audio exactly once per logical card entry, stop old audio immediately on word/phase/exit, preserve same-card playback on redraw and never replay for disclosures/background updates. Autoplay failure must keep manual retry available without falsely recording listening. Hidden/unavailable cards must not play. Existing sound/pronunciation/spelling policies, attempt ownership, scoring, records and APIs stay unchanged. This specific playback behavior is authorized now; it does not start the broader V0.1.3 flow redesign.
+
+Regression tests must first reproduce the missing automatic call and cover redraw/pause/switch/stale callbacks/blocked playback/manual recovery. Full CI and independent diff+impact review plus latest-head Codex Review are required. Real browser natural playback and the prepared entry must be checked. No real paid calls; content-generation accuracy failures remain unresolved and may not be marked passed by this audio repair. Deliver the focused manual test table in chat with existing data and limitations.
+
 ## Latest approved continuation — 2026-12-02
 
 The user authorizes at most five additional repair rounds, stopping once the requirements pass. This does not require five rounds or reset historical counts. In the same PR, remove the study-view right rail and keep a single readable column (maximum1040px, prose76ch), retaining the dashboard, old phases, records, dictionary and DeepSeek integration. Details remain folded by default and separated into sections.
