@@ -8,7 +8,7 @@ export function inspectLessonQuality(lesson,dictionaryContext){
   const standalonePhonetics=/(?:^|[\s"'：:（(])(?:\/[a-z.]{1,30}\/|\[[a-z.]{1,30}\])(?=$|[\s"'，。；;：:）).])/iu;
   // Conventional grammar slots are not transcriptions. Explicit pronunciation
   // labels and IPA characters still inspect the unmodified text.
-  const pronunciationLabel=/(?:音标|读音|发音|\b(?:ipa|pronunciation|pronounced|sound|phonetic|transcription)\b)/iu;
+  const pronunciationLabel=/(?:音标|读音|发音|\b(?:ipa|pronounc\w*|pronunci\w*|sounds?|phonetic\w*|transcri\w*)\b)/iu;
   const transcriptionText=JSON.stringify({...lesson,usage:Array.isArray(lesson.usage)?lesson.usage.map(row=>({...row,en:typeof row.en==='string'&&!pronunciationLabel.test(row.en)?row.en.replace(/\[(?:noun|verb|adjective|adverb|pronoun|subject|object)\]/giu,''):row.en})):lesson.usage});
   if(/[əɪʊɔæɑɒʌɜɚɝʃʒθðŋˈˌːˑ]/u.test(text)||latinPhonetics.test(text)||standalonePhonetics.test(transcriptionText))add('GENERATED_PHONETICS','发音和音标必须取自词典，不能由AI编写。');
   const chinese=[lesson.definitionZh,lesson.explanationZh,...(lesson.examples||[]).map(x=>x.zh),...(lesson.usage||[]).map(x=>x.zh),...(lesson.forms||[]).map(x=>x.noteZh),...(lesson.confusion||[]).map(x=>x.differenceZh)];

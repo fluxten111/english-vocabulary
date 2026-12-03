@@ -42,5 +42,5 @@ test('grammar placeholders in teaching patterns are not mistaken for generated I
  for(const explanationZh of ['音标为 [noun]。','IPA: [verb]','读音 [ju]。','请比较 [rekord]。','请比较 /noun/。','读音写作 [noun]。','发音可记为 [verb]。','英语读音是 pronounced as [object]。']){
   assert.equal(inspectLessonQuality({...lesson,explanationZh}).acceptable,false,explanationZh);
  }
- for(const en of ['pronounced as [noun]','pronunciation is [verb]','IPA [object]'])assert.equal(inspectLessonQuality({...lesson,usage:[{en,zh:'发音提示。'}]}).acceptable,false,en);
+ for(const en of ['pronounced as [noun]','pronunciation is [verb]','IPA [object]','Pronounce record as [verb].','The phonetics are [noun].','Pronouncing it as [object].','The transcriptions are [verb].','It sounds like [noun].'])assert.equal(inspectLessonQuality({...lesson,usage:[{en,zh:'发音提示。'}]}).acceptable,false,en);
 });
