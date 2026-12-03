@@ -26,7 +26,8 @@ function basicConfig(env,{binding=true}={}){
   for(const key of [privateJwk,publicJwk])if(key.kty!=='OKP'||key.crv!=='Ed25519'||typeof key.x!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(key.x))throw Error();
   if(typeof privateJwk.d!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(privateJwk.d)||publicJwk.d!==undefined||privateJwk.x!==publicJwk.x)throw Error();
  }catch{throw Error('UNCONFIGURED');}
- return {origin:allowedOrigin(env),accessToken:env.LESSON_ACCESS_TOKEN,mwKey:env.MW_API_KEY,initialExposureNano:Number(baseline),privateJwk,publicJwk,revise:env.LESSON_REVISION_ENABLED==='true',qwen:{apiKey:env.QWEN_API_KEY,baseUrl:endpoint.href,model:SAMPLE_MODEL,reviewThinking:env.LESSON_REVIEW_THINKING_ENABLED==='true',plusReviewApproved:env.LESSON_PLUS_REVIEW_APPROVED==='true'}};
+ if(env.LESSON_SINGLE_PLUS_REVIEW_ENABLED==='true'&&env.LESSON_PLUS_REVIEW_APPROVED!=='true')throw Error('UNCONFIGURED');
+ return {origin:allowedOrigin(env),accessToken:env.LESSON_ACCESS_TOKEN,mwKey:env.MW_API_KEY,initialExposureNano:Number(baseline),privateJwk,publicJwk,revise:env.LESSON_REVISION_ENABLED==='true',qwen:{apiKey:env.QWEN_API_KEY,baseUrl:endpoint.href,model:SAMPLE_MODEL,reviewThinking:env.LESSON_REVIEW_THINKING_ENABLED==='true',plusReviewApproved:env.LESSON_PLUS_REVIEW_APPROVED==='true',singlePlusReview:env.LESSON_SINGLE_PLUS_REVIEW_ENABLED==='true'}};
 }
 function authorized(request,token){
  const value=request.headers.get('Authorization')||'',expected='Bearer '+token;let mismatch=value.length^expected.length;
@@ -83,7 +84,7 @@ export class LessonCoordinator {
     const response=await this.fetcher(url,{headers:{Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(12000)});if(!response.ok)throw Error('DICTIONARY_UNAVAILABLE');
     const text=await response.text();if(text.length>1000000)throw Error('DICTIONARY_UNAVAILABLE');return inspectDictionaryResponse(JSON.parse(text),word);
    };
-   const service=createLessonService({store,inspect,policyVersion:'independent-ai-A-20261130.2|review:'+reviewVersion,generationVersion:GENERATION_PROMPT_VERSION,reviewVersion,generate,...(config.revise?{revise:generate}:{}),review:(input,{signal}={})=>runSemanticReview(input,request=>paid('review',request,signal,reserve=>reviewGeneratedSample(request,{config:config.qwen,approved:true,reserve,fetcher:this.fetcher,signal})))});
+   const service=createLessonService({store,inspect,policyVersion:'independent-ai-A-20261130.2|review:'+reviewVersion,generationVersion:GENERATION_PROMPT_VERSION,reviewVersion,generate,...(config.revise?{revise:generate}:{}),review:(input,{signal}={})=>runSemanticReview(input,request=>paid('review',request,signal,reserve=>reviewGeneratedSample(request,{config:config.qwen,approved:true,reserve,fetcher:this.fetcher,signal})),{singlePlusReview:config.qwen.singlePlusReview})});
    return {service,privateKey,publicKey:config.publicJwk};
   })();return this.runtime;
  }

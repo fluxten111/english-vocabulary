@@ -2,7 +2,9 @@ import {contentDigest} from '../content.mjs';
 const normalize=s=>s.trim().replace(/\s+/g,' ').toLowerCase();
 export function reviewDictionary(candidate){
  const d=Object.fromEntries(['entryId','senseId','partOfSpeech','definition'].map(k=>[k,candidate[k]]));
- d.examples=(candidate.examples||[]).filter(x=>typeof x==='string').slice(0,4).map(x=>x.slice(0,500));return d;
+ d.examples=(candidate.examples||[]).filter(x=>typeof x==='string').slice(0,4).map(x=>x.slice(0,500));
+ if(candidate.contrastSenses?.length)d.contrastSenses=candidate.contrastSenses;
+ return d;
 }
 export function reviewFields(lesson){
  const fields={};
@@ -21,14 +23,18 @@ export const reviewRequestDigest=input=>contentDigest({word:input.word,dictionar
 const protocolIssue={field:'reviewProtocol',reasonZh:'审核意见未能可靠对应原文或与词典原例冲突，需复核审核结论。',suggestionZh:'保留原教材，重新核对完整词典证据与原文字段，不直接重写。'};
 export function checkFocusedReview(result,input){
  const translation=input.auditMode==='translation'||input.auditMode==='translation_recheck';
+ const comprehensive=input.auditMode==='comprehensive';
  const validText=x=>typeof x==='string'&&x.trim()&&x.length<=2000;
  const uncertain=()=>({approved:false,verdict:'uncertain',issues:[protocolIssue],revisionAllowed:false,needsRecheck:input.auditMode==='meaning'||input.auditMode==='translation'});
- if(!result||Object.keys(result).length!==(translation?3:2)||!['approved','rejected','uncertain'].includes(result.verdict)||!Array.isArray(result.issues)||result.issues.length>6||
+ if(!result||Object.keys(result).length!==(translation||comprehensive?3:2)||!['approved','rejected','uncertain'].includes(result.verdict)||!Array.isArray(result.issues)||result.issues.length>(comprehensive?4:6)||
    (result.verdict==='approved')!==(result.issues.length===0))return uncertain();
  const fields=reviewFields(input.generated.lesson);
+ if(comprehensive&&(!Array.isArray(result.checkedFields)||result.checkedFields.length!==Object.keys(fields).length||
+   new Set(result.checkedFields).size!==result.checkedFields.length||!result.checkedFields.every(key=>typeof key==='string'&&Object.hasOwn(fields,key))))return uncertain();
  if(!result.issues.every(i=>i&&Object.keys(i).length===4&&['field','quote','reasonZh','suggestionZh'].every(k=>validText(i[k]))&&
    Object.hasOwn(fields,i.field)&&fields[i.field].includes(i.quote)&&
-   (!translation||i.field.endsWith('Zh')||i.field.endsWith('.zh'))))return uncertain();
+   (!translation||i.field.endsWith('Zh')||i.field.endsWith('.zh'))&&
+   (!comprehensive||['quote','reasonZh','suggestionZh'].every(key=>i[key].length<=100))))return uncertain();
  if(translation){
   const expected=translationFields(input.generated.lesson),rows=result.checks;
   if(!expected.length||!Array.isArray(rows)||rows.length!==expected.length||new Set(rows.map(c=>c?.field)).size!==expected.length||
@@ -46,13 +52,19 @@ export function checkFocusedReview(result,input){
   issues:result.issues.map(({field,reasonZh,suggestionZh})=>({field,reasonZh,suggestionZh})),
   revisionAllowed:result.verdict==='rejected',needsRecheck:false};
 }
-export async function runSemanticReview(input,request){
+export async function runSemanticReview(input,request,{singlePlusReview=false}={}){
  const trail=[];
  const get=async(auditMode,priorIssues=[],backTranslations=[])=>{
   const req={...input,auditMode,priorIssues,backTranslations},r=await request(req);
   if(!r||r.method!=='ai'||r.auditMode!==auditMode||r.inputDigest!==await reviewRequestDigest(req))return {approved:false,verdict:'uncertain',issues:[protocolIssue],revisionAllowed:false,needsRecheck:false};
   trail.push(r);return r;
  };
+ if(singlePlusReview){
+  const final=await get('comprehensive');
+  return {approved:final.approved===true,method:'ai',verdict:final.verdict||'uncertain',issues:final.issues||[protocolIssue],revisionAllowed:final.revisionAllowed===true,
+   reviewedBy:'Qwen Plus independent comprehensive request',reviewedAt:new Date().toISOString(),auditTrail:trail,
+   evidence:'independent-comprehensive-review:'+await contentDigest({word:input.word,lesson:input.generated.lesson,steps:trail.map(r=>({mode:r.auditMode,evidence:r.evidence,inputDigest:r.inputDigest}))})};
+ }
  let meaning=await get('meaning');
  if(meaning.needsRecheck){
   const prior=Array.isArray(meaning.rawReview?.issues)?meaning.rawReview.issues:meaning.issues;

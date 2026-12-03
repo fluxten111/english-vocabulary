@@ -43,8 +43,11 @@ export function createLessonService({inspect,generate,review,revise,store,policy
   live();
   const candidates=(raw?.candidates||[]).filter(c=>matches(c,word));
   if(!candidates.length)return {status:'not_found',reason:'词典未找到匹配词条，请检查拼写。'};
-  const candidate=candidates.find(c=>c.pronunciations?.some(p=>p.accent==='US'&&p.ipa&&p.audioId&&p.url===audioUrl(p.audioId)));
-  if(!candidate)return {status:'review_required',reason:'已找到词义，但还没有这个词义对应的可靠原音。'};
+  const selected=candidates.find(c=>c.pronunciations?.some(p=>p.accent==='US'&&p.ipa&&p.audioId&&p.url===audioUrl(p.audioId)));
+  if(!selected)return {status:'review_required',reason:'已找到词义，但还没有这个词义对应的可靠原音。'};
+  const contrastSenses=candidates.filter(c=>c.entryId===selected.entryId&&c.partOfSpeech===selected.partOfSpeech&&c.senseId!==selected.senseId)
+   .slice(0,3).map(c=>({senseId:c.senseId,definition:c.definition.slice(0,300),examples:(c.examples||[]).filter(x=>typeof x==='string').slice(0,1).map(x=>x.slice(0,240))}));
+  const candidate=contrastSenses.length?{...selected,contrastSenses}:selected;
   const fingerprint=await contentDigest({candidate,policyVersion});
   const identity=await identityFor(word,candidate);
   const existing=await store.get(identity);
@@ -78,6 +81,7 @@ export function createLessonService({inspect,generate,review,revise,store,policy
    const corrected=await store.getOrCreate(key,async()=>{
     live();const dictionaryContext=Object.fromEntries(['entryId','senseId','partOfSpeech','definition'].map(k=>[k,candidate[k]]));
     dictionaryContext.examples=(candidate.examples||[]).filter(x=>typeof x==='string').slice(0,4).map(x=>x.slice(0,500));
+    if(candidate.contrastSenses?.length)dictionaryContext.contrastSenses=candidate.contrastSenses;
     return {generated:await revise({word,targetSenseHint:candidate.definition,dictionaryContext,revision:{draft:previous.lesson,issues}},{signal})};
    });live();generated=corrected.value.generated;
    if(generated?.status!=='review_required')return {status:'review_required',reason:'讲解修正未通过质量检查，原词表与材料已保留。'};

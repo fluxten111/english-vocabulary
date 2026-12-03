@@ -67,6 +67,19 @@ test('cloud switching to Plus retains the Flash draft and obtains fresh model-bo
  assert.notEqual(after.content.serviceProof.record.reviewEvidence,before.content.serviceProof.record.reviewEvidence);
  const snapshot=await createDurablePaidGate(t.storage,{initialExposureNano:0}).snapshot();assert.equal(snapshot.receipts.length,7);assert.equal(snapshot.knownNano,1500000);assert.equal(snapshot.unknownNano,0);
 });
+test('single Plus cloud trial requires Plus permission, signs the full review and survives restart without paying twice',async()=>{
+ const checkedFields=['word','targetSense','partOfSpeech','cueEn','definitionEn','definitionZh','explanationZh','examples[0].en','examples[0].zh','examples[1].en','examples[1].zh','examples[2].en','examples[2].zh','usage[0].en','usage[0].zh'];
+ const t=await fixture({flags:{LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true'},provider:async input=>{
+  if(input.auditMode){assert.equal(input.auditMode,'comprehensive');assert.deepEqual(input.fieldPaths,checkedFields);}
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(input.auditMode?{verdict:'approved',issues:[],checkedFields}:lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+ }});
+ assert.equal((await t.send()).status,503);assert.equal(t.calls.length,0);
+ t.env.LESSON_PLUS_REVIEW_APPROVED='true';const body=await (await t.send()).json();assert.equal(body.status,'ready');
+ await checkReviewedContent({normalized:'ice'},body.content,[],[t.publicKey]);assert.equal(t.calls.length,3);
+ assert.deepEqual(t.calls.filter(call=>call.options.body).map(call=>JSON.parse(call.options.body).model),[flashModel,plusModel]);
+ const snapshot=await createDurablePaidGate(t.storage,{initialExposureNano:0}).snapshot();assert.equal(snapshot.knownNano,660000);assert.equal(snapshot.receipts.length,2);
+ t.restart();assert.equal((await (await t.send()).json()).status,'ready');assert.equal(t.calls.length,3);
+});
 test('cloud signing mismatch fails before dictionary or model requests',async()=>{
  const t=await fixture(),pair=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);t.env.LESSON_SIGNING_PUBLIC_JWK=JSON.stringify(await crypto.subtle.exportKey('jwk',pair.publicKey));
  const response=await t.send();assert.equal(response.status,503);assert.equal((await response.json()).code,'UNCONFIGURED');assert.equal(t.calls.length,0);

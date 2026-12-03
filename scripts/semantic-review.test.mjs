@@ -115,3 +115,46 @@ test('both independent passes are bound to the same lesson and mode; a wrong-mod
  const result=await runSemanticReview(input,async()=>first);assert.equal(result.approved,false);assert.equal(result.revisionAllowed,false);
  const changed={...input,generated:{lesson:{...input.generated.lesson,definitionZh:'另一个词义'}}};assert.equal((await runSemanticReview(changed,async()=>first)).approved,false);
 });
+test('single Plus review covers all fields in one bounded request and retains substantive quoted errors',async()=>{
+ const checkedFields=['word','partOfSpeech','definitionEn','definitionZh','explanationZh','examples[0].en','examples[0].zh','usage[0].en','usage[0].zh'];
+ for(const verdict of ['approved','rejected']){
+  let calls=0;
+  const result=await runSemanticReview(input,request=>reviewGeneratedSample(request,{config:{...config,plusReviewApproved:true,singlePlusReview:true},approved:true,reserve:async amount=>assert.equal(amount,.1),fetcher:async(url,options)=>{
+   calls++;const body=JSON.parse(options.body),data=JSON.parse(body.messages[1].content);
+   assert.equal(body.model,'qwen3.7-plus-2026-05-26');assert.equal(body.max_tokens,1000);assert.equal(body.enable_thinking,false);
+   assert.equal(data.auditMode,'comprehensive');assert.deepEqual(data.fieldPaths,checkedFields);assert.equal(data.backTranslations,undefined);
+   return response({verdict,checkedFields,issues:verdict==='approved'?[]:[{field:'examples[0].zh',quote:'不受欢迎的原因',reasonZh:'英文表示主张，译文变成事件原因。',suggestionZh:'按语境改为主张。'}]});
+  }}),{singlePlusReview:true});
+  assert.equal(calls,1);assert.equal(result.approved,verdict==='approved');assert.equal(result.revisionAllowed,verdict==='rejected');assert.equal(result.auditTrail.length,1);assert.equal(result.auditTrail[0].auditMode,'comprehensive');
+  if(verdict==='rejected')assert.equal(result.issues[0].field,'examples[0].zh');
+ }
+});
+test('single review cannot pass or rewrite with missing coverage, invented quotes, contradictory verdict or stale input',async()=>{
+ const checkedFields=['word','partOfSpeech','definitionEn','definitionZh','explanationZh','examples[0].en','examples[0].zh','usage[0].en','usage[0].zh'];
+ for(const raw of [
+  {verdict:'approved',issues:[]},
+  {verdict:'approved',issues:[],checkedFields:checkedFields.slice(1)},
+  {verdict:'approved',issues:[],checkedFields:[...checkedFields,checkedFields[0]]},
+  {verdict:'approved',checkedFields,issues:[{field:'definitionZh',quote:'支持',reasonZh:'测试',suggestionZh:'测试'}]},
+  {verdict:'rejected',checkedFields,issues:[{field:'examples[0].zh',quote:'不存在的文字',reasonZh:'测试',suggestionZh:'测试'}]}
+ ]){
+  const result=await runSemanticReview(input,request=>reviewGeneratedSample(request,{config:{...config,plusReviewApproved:true,singlePlusReview:true},approved:true,reserve:async()=>{},fetcher:async()=>response(raw)}),{singlePlusReview:true});
+  assert.equal(result.approved,false);assert.equal(result.revisionAllowed,false);assert.equal(result.verdict,'uncertain');assert.equal(result.auditTrail.length,1);
+ }
+ const approved=await reviewGeneratedSample({...input,auditMode:'comprehensive'},{config:{...config,plusReviewApproved:true,singlePlusReview:true},approved:true,reserve:async()=>{},fetcher:async()=>response({verdict:'approved',checkedFields,issues:[]})});
+ const changed={...input,generated:{lesson:{...input.generated.lesson,definitionZh:'不同的词义'}}};
+ assert.equal((await runSemanticReview(changed,async()=>approved,{singlePlusReview:true})).approved,false);
+ const newEvidence={...input,candidate:{...input.candidate,contrastSenses:[{senseId:'support#2',definition:'to hold something up',examples:[]}]}};
+ assert.equal((await runSemanticReview(newEvidence,async()=>approved,{singlePlusReview:true})).approved,false);
+});
+test('single-review issue limits prevent an oversized provider decision from authorizing an invalid paid revision',()=>{
+ const checkedFields=['word','partOfSpeech','definitionEn','definitionZh','explanationZh','examples[0].en','examples[0].zh','usage[0].en','usage[0].zh'];
+ const issue={field:'definitionZh',quote:'支持',reasonZh:'有实质错误',suggestionZh:'按原文修改'};
+ for(const key of ['reasonZh','suggestionZh'])for(const length of [101,1001]){
+  const result=checkFocusedReview({verdict:'rejected',checkedFields,issues:[{...issue,[key]:'x'.repeat(length)}]},{...input,auditMode:'comprehensive'});
+  assert.equal(result.revisionAllowed,false);assert.equal(result.verdict,'uncertain');
+ }
+ assert.equal(checkFocusedReview({verdict:'rejected',checkedFields,issues:[{...issue,reasonZh:'x'.repeat(100)}]},{...input,auditMode:'comprehensive'}).revisionAllowed,true);
+ const quote='x'.repeat(101),longInput={...input,auditMode:'comprehensive',generated:{lesson:{...input.generated.lesson,definitionZh:quote}}};
+ assert.equal(checkFocusedReview({verdict:'rejected',checkedFields,issues:[{...issue,quote}]},longInput).revisionAllowed,false);
+});

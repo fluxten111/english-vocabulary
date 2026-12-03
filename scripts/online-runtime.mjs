@@ -31,7 +31,7 @@ export async function createOnlineRuntime({directory,origin,authorize,config,ins
  const service=createLessonService({store,inspect,policyVersion:policyVersion+'|review:'+reviewVersion,generationVersion:GENERATION_PROMPT_VERSION,reviewVersion,
   generate:(input,{signal}={})=>charged('generate',input,signal,reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal})),
   revise:allowRevision===false?undefined:(input,{signal}={})=>charged('generate',input,signal,reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal})),
-  review:(input,{signal}={})=>runSemanticReview(input,request=>charged('review',request,signal,reserve=>reviewGeneratedSample(request,{config,approved:true,reserve,fetcher,signal}))) });
+  review:(input,{signal}={})=>runSemanticReview(input,request=>charged('review',request,signal,reserve=>reviewGeneratedSample(request,{config,approved:true,reserve,fetcher,signal})),{singlePlusReview:config.singlePlusReview===true}) });
  return {publicKey:keys.publicKey,handler:createLessonHandler({origin,authorize,service,seal:result=>sealMaterial(result,keys.privateKey,keys.publicKey)})};
 }
 

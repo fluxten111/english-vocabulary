@@ -9,8 +9,9 @@ export function reviewModelFor(input,config){
 }
 export function reviewProtocolVersion(config){
  if(config?.reviewThinking!==undefined&&typeof config.reviewThinking!=='boolean')throw Error('INVALID_REVIEW_MODE');
+ if(config?.singlePlusReview!==undefined&&typeof config.singlePlusReview!=='boolean'||config?.singlePlusReview===true&&config.plusReviewApproved!==true)throw Error('INVALID_REVIEW_MODE');
  reviewModelFor({},config);
- return REVIEW_PROMPT_VERSION+(config?.plusReviewApproved===true?'-plus-20260526':'')+(config?.reviewThinking===true?'-thinking1024':'');
+ return REVIEW_PROMPT_VERSION+(config?.plusReviewApproved===true?'-plus-20260526':'')+(config?.reviewThinking===true?'-thinking1024':'')+(config?.singlePlusReview===true?'-single20261203c':'');
 }
 const system=`You are an independent English teaching-material reviewer for Chinese-speaking learners.
 You receive only dictionary evidence and one draft, never the author's conversation.
@@ -64,6 +65,35 @@ quote must be an exact substring of that original field. Give a concrete Chinese
 minimal correction. Approved requires no issues; rejected/uncertain requires at least one.
 Never claim human review or user acceptance.`;
 const tasks={
+ comprehensive:`Audit the ENTIRE draft in one independent pass: selected dictionary sense/POS,
+ grammatical statements, genuine inflections versus derivatives, EVERY English example and usage
+ row, and EVERY Chinese meaning, translation and explanation. Read complete paired sentences.
+ contrastSenses are OTHER dictionary senses, supplied only to identify boundaries: an example
+ explicitly belonging to one of them cannot be approved as teaching the selected sense. Do not
+ merge a broad familiar construction into a narrowly selected sense just because it is fluent.
+ Evidence priority: the SELECTED sense's actual examples and their transparent paraphrases
+ establish valid usage for that sense. Never reclassify them as a contrast merely by a shared
+ grammatical pattern or your intuition. Contrast entries cannot override selected positive evidence.
+ When checking a claim, preserve its qualifiers: often/usually does not mean only/always.
+ Check the contextual meaning of all words in each example, not only the target headword; do not
+ silently repair a wrong Chinese noun by borrowing its intended meaning from the English.
+ Check unmentioned categories in every translated noun (species, relationship, profession,
+ location). A Chinese term adding a narrower category without context is not equivalent.
+ Unsupported rankings of synonyms' frequency/intensity are not useful factual teaching claims;
+ flag an asserted ranking that lacks a sound basis, rather than inventing a different ranking.
+ Preserve participants, negation, scope and numerical units; a relative percentage change differs
+ from a percentage-point change. Allow ordinary Chinese paraphrases and metonymy. Dictionary
+ examples AND all parts of its definition are positive evidence, not just the first phrase.
+ Reject only a demonstrable incorrect meaning, grammar rule, translation or factual claim.
+ Do not reject a correct comparison because learners rarely confuse those words, or demand
+ another synonym, more detail, nicer wording or a supposedly more common collocation. If your
+ reasoning admits that a sentence is valid, equivalent or needs no mandatory change, OMIT that
+ issue. Unverified preferences about frequency or subtle wording are not proven errors.
+ Return exactly verdict, issues, checkedFields. checkedFields lists EVERY supplied fieldPaths
+ entry once. issues contains up to4 substantive issues, each with exactly field, quote, reasonZh,
+ suggestionZh. quote is an exact substring of that original field, at most100 characters;
+ each Chinese reason and minimal correction is at most100 characters. Approved has no issues;
+ rejected/uncertain has at least one. No rewritten lesson, back-translation transcript or commentary.`,
  meaning:`Audit ONLY sense, POS, grammar and usage claims. Compare every English example and
 usage row plus explanationZh/forms/confusion against the FULL dictionary evidence. Check
 genuine inflections versus derivatives and misleading restrictions. Do not rewrite a correct
@@ -112,7 +142,7 @@ export async function reviewGeneratedSample(input,{config,approved=false,reserve
  let base;try{base=new URL(config.baseUrl);}catch{throw Error('INVALID_QWEN_ENDPOINT');}
  if(base.protocol!=='https:'||base.username||base.password||base.port||base.search||base.hash||!/^[a-zA-Z0-9-]+\.cn-beijing\.maas\.aliyuncs\.com$/.test(base.hostname)||!/^\/compatible-mode\/v1\/?$/.test(base.pathname))throw Error('INVALID_QWEN_ENDPOINT');
  if(typeof reserve!=='function'||!input?.candidate||!input.generated?.lesson||typeof input.word!=='string')throw Error('INVALID_REVIEW_INPUT');
- const mode=input.auditMode||'legacy';if(!['legacy','meaning','meaning_recheck','translation','translation_recheck','blind_translation'].includes(mode))throw Error('INVALID_REVIEW_INPUT');
+ const mode=input.auditMode||'legacy';if(!['legacy','meaning','meaning_recheck','translation','translation_recheck','blind_translation','comprehensive'].includes(mode)||mode==='comprehensive'&&config.singlePlusReview!==true)throw Error('INVALID_REVIEW_INPUT');
  const translation=mode==='translation'||mode==='translation_recheck';
  if(translation&&!validBackTranslations(input.backTranslations,input.generated.lesson))throw Error('INVALID_REVIEW_INPUT');
  const dictionary=reviewDictionary(input.candidate);
@@ -120,7 +150,7 @@ export async function reviewGeneratedSample(input,{config,approved=false,reserve
  const messages=mode==='blind_translation'?[{role:'system',content:blindSystem},{role:'user',content:JSON.stringify({auditMode:mode,fields:Object.fromEntries(translationFields(input.generated.lesson).map(key=>[key,fields[key]]))})}]:[{role:'system',content:mode==='legacy'?system:focused+'\n'+tasks[mode==='meaning_recheck'?'meaning':translation?'translation':mode]+(mode==='meaning'||mode==='meaning_recheck'?'\nReturn exactly verdict and issues.':'')},
   {role:'user',content:JSON.stringify({word:input.word,dictionary,draft:input.generated.lesson,...(mode==='legacy'?{}:{auditMode:mode,fieldPaths:Object.keys(fields),...(translation?{translationFields:translationFields(input.generated.lesson),backTranslations:input.backTranslations||[]}:{}),priorIssues:input.priorIssues||[]})})}];
  const thinking=translation&&config.reviewThinking===true;
- const maxTokens=thinking?3424:translation||mode==='blind_translation'?2400:1200;
+ const maxTokens=mode==='comprehensive'?1000:thinking?3424:translation||mode==='blind_translation'?2400:1200;
  const bytes=new TextEncoder().encode(JSON.stringify(messages)).length;if(bytes>18000)throw Error('SAMPLE_TOO_LARGE');
  if(signal?.aborted)throw Error('CANCELLED');await reserve(reservation);
  if(signal?.aborted)throw Error('CANCELLED');

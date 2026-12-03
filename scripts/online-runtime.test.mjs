@@ -42,6 +42,22 @@ function reviewFixture(input,result){
  assert.deepEqual(input.backTranslations,blindFixture,'translation must receive the independent Chinese-only result verbatim');
  return {...result,checks:input.backTranslations.map(({field,backTranslationEn})=>({field,backTranslationEn,comparisonEn:'This synthetic field agrees with the complete dictionary evidence.',judgment:result.issues.some(i=>i.field===field)?'mismatch':'equivalent'}))};
 }
+test('single Plus Node runtime signs one comprehensive review and reuses both receipts after restart',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'single-plus-runtime-'));try{
+  const candidate={headword:'ice',entryId:'ice',senseId:'ice#1',partOfSpeech:'noun',definition:'frozen water',pronunciations:[{ipa:'aɪs',accent:'US',audioId:'ice00001',url:'https://media.merriam-webster.com/audio/prons/en/us/mp3/i/ice00001.mp3'}]};
+  const lesson={status:'candidate',reasonZh:'',word:'ice',targetSense:'frozen water',partOfSpeech:'noun',cueEn:'Frozen water.',definitionEn:'Frozen water.',definitionZh:'冰',examples:[{en:'The ice melted.',zh:'冰化了。'},{en:'Put ice in the glass.',zh:'杯里放冰。'},{en:'Ice covers the lake.',zh:'湖面结冰。'}],usage:[{en:'a piece of ice',zh:'一块冰'}],forms:[],confusion:[],explanationZh:'通常不可数。'};
+  const checkedFields=['word','targetSense','partOfSpeech','cueEn','definitionEn','definitionZh','explanationZh','examples[0].en','examples[0].zh','examples[1].en','examples[1].zh','examples[2].en','examples[2].zh','usage[0].en','usage[0].zh'];
+  let calls=0;const options={directory:dir,origin:'http://127.0.0.1:8810',admissionApproved:true,inspect:async()=>({candidates:[candidate]}),config:{apiKey:'TEST',baseUrl:'https://test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',model:'qwen3.7-flash-2026-07-15',plusReviewApproved:true,singlePlusReview:true},fetcher:async(url,request)=>{
+   calls++;const body=JSON.parse(request.body),input=JSON.parse(body.messages[1].content);assert.equal(body.model,input.auditMode?'qwen3.7-plus-2026-05-26':'qwen3.7-flash-2026-07-15');
+   if(input.auditMode)assert.equal(input.auditMode,'comprehensive');
+   return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(input.auditMode?{verdict:'approved',issues:[],checkedFields}:lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+  }};
+  const req=()=>new Request(options.origin+'/api/lookup',{method:'POST',headers:{Origin:options.origin},body:JSON.stringify({word:'ice',wordId:'id',requestId:'r'})});
+  const runtime=await createOnlineRuntime(options),body=await (await runtime.handler(req())).json();assert.equal(body.status,'ready');await checkReviewedContent({normalized:'ice'},body.content,[],[runtime.publicKey]);assert.equal(calls,2);
+  const restarted=await createOnlineRuntime(options);assert.equal((await (await restarted.handler(req())).json()).status,'ready');assert.equal(calls,2);
+  const receipts=JSON.parse(await readFile(join(dir,'online-paygate.json'))).attempts;assert.equal(receipts.length,2);assert.equal(receipts[1].model,'qwen3.7-plus-2026-05-26');
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
 test('explicit no-revision sample never charges a correction after an independent rejection',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'runtime-no-revision-'));try{
   const candidate={headword:'ice',entryId:'ice',senseId:'ice#1',partOfSpeech:'noun',definition:'frozen water',examples:['Ice covered the lake.'],pronunciations:[{ipa:'aɪs',accent:'US',audioId:'ice00001',url:'https://media.merriam-webster.com/audio/prons/en/us/mp3/i/ice00001.mp3'}]};

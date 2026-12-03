@@ -29,4 +29,12 @@ test('Chinese-only translation stays on Flash even when final Plus review is app
   const body=JSON.parse(options.body);assert.equal(body.model,config.model);return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({translations:[{field:'definitionZh',backTranslationEn:'Ice.',literalMeaningEn:'Frozen water.'}]})}}],usage:{prompt_tokens:100,completion_tokens:50}});
  }});assert.equal(amount,.01);assert.equal(r.usage.costCny,.00006);assert.equal(r.valid,true);
 });
+test('single Plus trial requires explicit Plus approval and cannot reuse the split-review protocol',async()=>{
+ for(const flag of ['true',true]){
+  await assert.rejects(()=>reviewGeneratedSample(input,{config:{...config,singlePlusReview:flag},approved:true,reserve:()=>assert.fail('invalid strategy must not reserve')}),/INVALID_REVIEW_MODE/);
+ }
+ const split=reviewProtocolVersion({...config,plusReviewApproved:true});
+ const single=reviewProtocolVersion({...config,plusReviewApproved:true,singlePlusReview:true});
+ assert.notEqual(single,split);
+});
 

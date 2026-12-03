@@ -31,12 +31,12 @@ function entrySenses(entry,overridePronunciations,inspection=false) {
         const localPronunciations=overridePronunciations??
           (Object.hasOwn(sense,'prs')?pronunciationsFor(sense.prs):inheritedPronunciations);
         let textItems=dt;
-        if(inspection&&!dt.some(x=>Array.isArray(x)&&x[0]==='text')){
+        if(inspection){
           textItems=[];
           const collect=value=>{if(!Array.isArray(value))return;if(['text','vis'].includes(value[0])){textItems.push(value);return;}value.forEach(collect);};
-          dt.filter(x=>Array.isArray(x)&&x[0]==='uns').forEach(collect);
+          dt.filter(x=>Array.isArray(x)&&['text','vis','uns'].includes(x[0])).forEach(collect);
         }
-        const definition=textItems.filter(x=>Array.isArray(x)&&x[0]==='text').map(x=>plain(x[1])).filter(Boolean).join(' ');
+        const definition=textItems.filter(x=>Array.isArray(x)&&x[0]==='text').map(x=>plain(inspection&&typeof x[1]==='string'?x[1].replace(/\{dx\}[\s\S]*?\{\/dx\}/g,''):x[1])).filter(Boolean).join(' ');
         const examples=textItems.filter(x=>Array.isArray(x)&&x[0]==='vis'&&Array.isArray(x[1]))
           .flatMap(x=>x[1]).map(x=>plain(x?.t)).filter(Boolean);
         const senseId=entry.meta.id+'#'+(typeof sense.sn==='string'?sense.sn:'path:'+path.join('.'));
