@@ -4,8 +4,12 @@ import {reserveSampleBudget} from './q3b-budget.mjs';
 import {createHash} from 'node:crypto';
 import {contentDigest} from '../content.mjs';
 // Never persist raw errors: fetchers and providers may include credentials or URLs.
-const failureCode=error=>/^QWEN_HTTP_[1-5]\d{2}$/.test(error?.message)?error.message:
- ['QWEN_NETWORK_OR_TIMEOUT','INVALID_REVIEW','INVALID_GENERATION','UNKNOWN_USAGE','USAGE_EXCEEDS_RESERVATION','BUDGET_EXHAUSTED','SAMPLE_TOO_LARGE'].includes(error?.message)?error.message:'UNCLASSIFIED_FAILURE';
+function failureCode(error){
+ let message;try{message=error?.message;}catch{return 'UNCLASSIFIED_FAILURE';}
+ if(typeof message!=='string')return 'UNCLASSIFIED_FAILURE';
+ return /^QWEN_HTTP_[1-5]\d{2}$/.test(message)||
+  ['CANCELLED','QWEN_NETWORK_OR_TIMEOUT','INVALID_REVIEW','INVALID_GENERATION','UNKNOWN_USAGE','USAGE_EXCEEDS_RESERVATION','BUDGET_EXHAUSTED','SAMPLE_TOO_LARGE'].includes(message)?message:'UNCLASSIFIED_FAILURE';
+}
 export function createPaidGate(directory,{legacyReconciliation,budgetAuthorization={maxRequests:60,approvalId:'user-20261130-v012-60'}}={}){
  const authorization={...budgetAuthorization};
  let queue=Promise.resolve();
@@ -73,8 +77,9 @@ export function createPaidGate(directory,{legacyReconciliation,budgetAuthorizati
     if(operationKey){attempt.result=structuredClone(result);attempt.resultDigest=await contentDigest({operationKey,kind,result:attempt.result});}
     attempt.status='complete';attempt.costCny=result.usage.costCny;state.status='idle';await save(state);return structuredClone(result);
    }catch(error){
-    if(error.message==='CANCELLED'){attempt.status='cancelled';attempt.costCny=0;state.status='idle';await save(state);throw error;}
-    attempt.status='blocked';attempt.errorCode=failureCode(error);state.status='blocked';await save(state);throw Error('GENERATION_BLOCKED');
+    const code=failureCode(error);
+    if(code==='CANCELLED'){attempt.status='cancelled';attempt.costCny=0;state.status='idle';await save(state);throw error;}
+    attempt.status='blocked';attempt.errorCode=code;state.status='blocked';await save(state);throw Error('GENERATION_BLOCKED');
    }
   }finally{await lock.close();await unlink(lockPath);}
  }

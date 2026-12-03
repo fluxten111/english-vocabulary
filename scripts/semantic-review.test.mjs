@@ -6,6 +6,15 @@ const config={apiKey:'TEST',baseUrl:'https://test.cn-beijing.maas.aliyuncs.com/c
 // Synthetic evidence, never a private provider response or user learning record.
 const input={word:'support',candidate:{entryId:'TEST-support',senseId:'TEST-support#1',partOfSpeech:'verb',definition:'to help something succeed',examples:['They support an unpopular cause.']},generated:{lesson:{word:'support',partOfSpeech:'verb',definitionEn:'To help something succeed.',definitionZh:'支持',examples:[{en:'They support an unpopular cause.',zh:'他们支持一个不受欢迎的原因。'}],usage:[{en:'support a plan',zh:'支持计划'}],forms:[],confusion:[],explanationZh:'表示支持某个计划或主张。'}}};
 const response=result=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+test('every focused review satisfies the provider JSON-object prompt contract',async()=>{
+ for(const auditMode of ['meaning','meaning_recheck','translation']){
+  const result=await reviewGeneratedSample({...input,auditMode},{config,approved:true,reserve:async()=>{},fetcher:async(url,options)=>{
+   const body=JSON.parse(options.body);assert.equal(body.response_format.type,'json_object');
+   assert.ok(body.messages.some(m=>/\bjson\b/i.test(m.content)),'JSON-object mode requires an explicit JSON instruction in messages');
+   return response({verdict:'approved',issues:[]});
+  }});assert.equal(result.approved,true);
+ }
+});
 function reviewer(outputs){const stages=[];let reserves=0;return {stages,get reserves(){return reserves;},call:async request=>reviewGeneratedSample(request,{config,approved:true,reserve:async()=>{reserves++;},fetcher:async(url,r)=>{const data=JSON.parse(JSON.parse(r.body).messages[1].content);stages.push(data.auditMode);return response(outputs[stages.length-1]);}})};}
 test('meaning approval alone cannot admit a lesson when the independent translation check finds an error',async()=>{
  const r=reviewer([{verdict:'approved',issues:[]},{verdict:'rejected',issues:[{field:'examples[0].zh',quote:'不受欢迎的原因',reasonZh:'此处cause是主张或事业，不是缘由。',suggestionZh:'按完整英语句义修正译文。'}]}]);

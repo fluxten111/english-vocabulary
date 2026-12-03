@@ -85,4 +85,17 @@ for(const [message,expected] of [['QWEN_HTTP_400','QWEN_HTTP_400'],['QWEN_NETWOR
   await assert.rejects(()=>createPaidGate(d).run('review',()=>{calls++;}),/GENERATION_BLOCKED/);assert.equal(calls,1);
  }));
 }
+test('non-string and throwing error messages cannot enter diagnostics or break blocked persistence',()=>fixture(async d=>{
+ for(const error of [{message:{toString:()=> 'QWEN_HTTP_400',secret:'SYNTHETIC_SECRET'}},{get message(){throw Error('SYNTHETIC_SECRET');}}]){
+  const folder=join(d,crypto.randomUUID());await import('node:fs/promises').then(fs=>fs.mkdir(folder));
+  await assert.rejects(()=>createPaidGate(folder).run('review',async reserve=>{await reserve(.01);throw error;}),/GENERATION_BLOCKED/);
+  const text=await readFile(join(folder,'online-paygate.json'),'utf8'),state=JSON.parse(text);
+  assert.equal(state.status,'blocked');assert.equal(state.attempts.at(-1).errorCode,'UNCLASSIFIED_FAILURE');assert.ok(!text.includes('SYNTHETIC_SECRET'));
+ }
+}));
+test('changing message getter is read once before selecting a diagnostic or cancellation',()=>fixture(async d=>{
+ let reads=0;const error={get message(){return ++reads===1?'QWEN_HTTP_400':'SYNTHETIC_SECRET';}};
+ await assert.rejects(()=>createPaidGate(d).run('review',async reserve=>{await reserve(.01);throw error;}),/GENERATION_BLOCKED/);
+ assert.equal(reads,1);assert.equal(JSON.parse(await readFile(join(d,'online-paygate.json'))).attempts.at(-1).errorCode,'QWEN_HTTP_400');
+}));
 
