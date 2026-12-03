@@ -19,7 +19,7 @@ export function validBackTranslations(rows,lesson){
  return expected.length>0&&Array.isArray(rows)&&rows.length===expected.length&&new Set(rows.map(x=>x?.field)).size===expected.length&&
   rows.every(x=>x&&Object.keys(x).length===3&&expected.includes(x.field)&&text(x.backTranslationEn)&&text(x.literalMeaningEn));
 }
-export const reviewRequestDigest=input=>contentDigest({word:input.word,dictionary:reviewDictionary(input.candidate),draft:input.generated.lesson,auditMode:input.auditMode,priorIssues:input.priorIssues||[],backTranslations:input.backTranslations||[]});
+export const reviewRequestDigest=input=>contentDigest({word:input.word,dictionary:reviewDictionary(input.candidate),draft:input.generated.lesson,generationModel:input.generated.model||null,auditMode:input.auditMode,priorIssues:input.priorIssues||[],backTranslations:input.backTranslations||[]});
 const protocolIssue={field:'reviewProtocol',reasonZh:'审核意见未能可靠对应原文或与词典原例冲突，需复核审核结论。',suggestionZh:'保留原教材，重新核对完整词典证据与原文字段，不直接重写。'};
 export function checkFocusedReview(result,input){
  const translation=input.auditMode==='translation'||input.auditMode==='translation_recheck';

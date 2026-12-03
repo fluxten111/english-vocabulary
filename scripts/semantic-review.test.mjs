@@ -158,3 +158,11 @@ test('single-review issue limits prevent an oversized provider decision from aut
  const quote='x'.repeat(101),longInput={...input,auditMode:'comprehensive',generated:{lesson:{...input.generated.lesson,definitionZh:quote}}};
  assert.equal(checkFocusedReview({verdict:'rejected',checkedFields,issues:[{...issue,quote}]},longInput).revisionAllowed,false);
 });
+test('explicit short thinking for a comprehensive Plus review accounts for reasoning inside the completion cap',async()=>{
+ const checkedFields=['word','partOfSpeech','definitionEn','definitionZh','explanationZh','examples[0].en','examples[0].zh','usage[0].en','usage[0].zh'];
+ const result=await reviewGeneratedSample({...input,auditMode:'comprehensive'},{config:{...config,plusReviewApproved:true,singlePlusReview:true,reviewThinking:true},approved:true,reserve:async amount=>assert.equal(amount,.1),fetcher:async(url,options)=>{
+  const body=JSON.parse(options.body);assert.equal(body.enable_thinking,true);assert.equal(body.thinking_budget,512);assert.equal(body.max_completion_tokens,1512);assert.equal(body.max_tokens,undefined);
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({verdict:'approved',issues:[],checkedFields})}}],usage:{prompt_tokens:100,completion_tokens:1400}});
+ }});
+ assert.equal(result.approved,true);assert.equal(result.requestedThinking,true);assert.equal(result.requestedThinkingBudget,512);assert.equal(result.usage.costCny,.0114);
+});

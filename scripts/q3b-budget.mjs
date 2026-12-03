@@ -10,7 +10,8 @@ const digest=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const identity=value=>typeof value==='string'&&/^[\w-]{1,80}$/.test(value);
 const kind=value=>['generate','review'].includes(value);
 const validCost=(value,limit=.01)=>Number.isFinite(value)&&value>=0&&value<=limit;
-const allowedAmount=(amount,binding,authorization)=>amount===.01&&binding?.model===undefined||amount===.1&&noCount(authorization)&&binding?.kind==='review'&&binding.model===PLUS_REVIEW_MODEL;
+const allowedAmount=(amount,binding,authorization)=>amount===.01&&binding?.model===undefined||amount===.1&&noCount(authorization)&&
+ (binding?.kind==='review'||binding?.kind==='generate'&&authorization.plusGenerationApproved===true)&&binding.model===PLUS_REVIEW_MODEL;
 const reservationNanos=rows=>rows.reduce((sum,row)=>sum+Math.round(row.amountCny*1e9),0);
 async function readJson(directory,name,code){
  try{return JSON.parse(await readFile(join(directory,name),'utf8'));}catch(error){if(error.code==='ENOENT')return undefined;throw Error(code);}
@@ -109,8 +110,8 @@ export async function readSampleBudget(directory,options){const {state,...view}=
 
 // This ledger is outside the repository, shared by all invocations of this sample.
 // Reserving is deliberately irreversible here: an interrupted HTTP call may be billed.
-export async function reserveSampleBudget(directory,caseId,amountCny,{maxRequests=10,approvalId,reservationBinding,receiptReconciliation}={}){
-  if(typeof caseId!=='string'||!/^[\w-]{1,80}$/.test(caseId)||!allowedAmount(amountCny,reservationBinding,{maxRequests,approvalId}))throw Error('INVALID_RESERVATION');
+export async function reserveSampleBudget(directory,caseId,amountCny,{maxRequests=10,approvalId,plusGenerationApproved=false,reservationBinding,receiptReconciliation}={}){
+  if(typeof plusGenerationApproved!=='boolean'||typeof caseId!=='string'||!/^[\w-]{1,80}$/.test(caseId)||!allowedAmount(amountCny,reservationBinding,{maxRequests,approvalId,plusGenerationApproved}))throw Error('INVALID_RESERVATION');
   if(maxRequests!==10&&!approvedLimit({maxRequests,approvalId}))throw Error('BUDGET_APPROVAL_REQUIRED');
   if(reservationBinding!==undefined&&(!kind(reservationBinding?.kind)||!digest(reservationBinding.operationKey)))throw Error('INVALID_RESERVATION');
   await mkdir(directory,{recursive:true,mode:0o700});
@@ -121,13 +122,13 @@ export async function reserveSampleBudget(directory,caseId,amountCny,{maxRequest
   try{
     const {state,accountedCny}=await loadBudget(directory,{receiptReconciliation,currentAttempt:reservationBinding?{id:caseId,...reservationBinding}:undefined});
     if(state.reservations.some(r=>r.caseId===caseId))throw Error('CASE_ALREADY_ATTEMPTED');
-    const authorization={maxRequests,approvalId},limit=approvedLimit(authorization)||maxRequests;
+    const authorization={maxRequests,approvalId,...(plusGenerationApproved?{plusGenerationApproved:true}:{})},limit=approvedLimit(authorization)||maxRequests;
     const exposure=noCount(authorization)?accountedCny:state.reservedCny;
     const nextExposure=(Math.round(exposure*1e9)+Math.round(amountCny*1e9))/1e9;
     if(state.reservations.length>=limit||nextExposure>approvedCeiling(authorization))throw Error('BUDGET_EXHAUSTED');
-    if(limit>(approvedLimit(state.authorization)||10)){
+    if(limit>(approvedLimit(state.authorization)||10)||plusGenerationApproved&&state.authorization?.plusGenerationApproved!==true){
       state.authorizationHistory??=[];state.authorizationHistory.push({authorization:state.authorization||{maxRequests:10},ceilingCny:state.ceilingCny,at:new Date().toISOString()});
-      state.authorization={maxRequests,approvalId};state.ceilingCny=approvedCeiling(state.authorization);
+      state.authorization=authorization;state.ceilingCny=approvedCeiling(state.authorization);
     }
     const reservation={caseId,amountCny,at:new Date().toISOString()};
     if(reservationBinding){Object.assign(reservation,{bindingVersion:1,kind:reservationBinding.kind,operationKey:reservationBinding.operationKey});if(reservationBinding.model!==undefined)reservation.model=reservationBinding.model;}

@@ -1,5 +1,5 @@
 import {readFile,open,lstat,realpath} from 'node:fs/promises';import {join,relative,isAbsolute} from 'node:path';import {fileURLToPath} from 'node:url';
-import {createLessonStore} from './lesson-store.mjs';import {createPaidGate} from './paid-gate.mjs';import {generateSample,GENERATION_PROMPT_VERSION} from './q3b-qwen.mjs';
+import {createLessonStore} from './lesson-store.mjs';import {createPaidGate} from './paid-gate.mjs';import {generateSample,generationModelFor,generationProtocolVersion,PLUS_GENERATION_MODEL} from './q3b-qwen.mjs';
 import {reviewGeneratedSample,reviewProtocolVersion,reviewModelFor,PLUS_REVIEW_MODEL} from './qwen-review.mjs';import {createLessonService} from './lesson-service.mjs';import {sealMaterial} from './signed-material.mjs';import {createLessonHandler} from './lesson-http.mjs';
 import {contentDigest} from '../content.mjs';
 import {runSemanticReview} from './semantic-review.mjs';
@@ -23,12 +23,14 @@ async function signingKeys(directory){
 export async function createOnlineRuntime({directory,origin,authorize,config,inspect,admissionApproved=false,legacyReconciliation,receiptReconciliation,budgetAuthorization=ON_DEMAND_AUTHORIZATION,policyVersion='independent-ai-A-20261130.2',allowRevision=true,fetcher=fetch}){
  if(admissionApproved!==true)throw Error('ADMISSION_POLICY_REQUIRED');
  config={...config};const reviewVersion=reviewProtocolVersion(config);
+ const generationVersion=generationProtocolVersion(config),generationModel=generationModelFor(config);
+ if(generationModel===PLUS_GENERATION_MODEL&&(config.plusReviewApproved!==true||budgetAuthorization.plusGenerationApproved!==true||budgetAuthorization.maxRequests!==null||budgetAuthorization.approvalId!==ON_DEMAND_AUTHORIZATION.approvalId))throw Error('PLUS_GENERATION_APPROVAL_REQUIRED');
  const keys=await signingKeys(directory),gate=createPaidGate(directory,{legacyReconciliation,receiptReconciliation,budgetAuthorization}),store=createLessonStore(join(directory,'online-lessons.json'));
  const charged=async(kind,input,signal,call)=>{
-  const model=kind==='generate'?config.model:reviewModelFor(input,config);
-  return gate.run(kind,call,{signal,operationKey:await contentDigest({model,kind,promptVersion:kind==='generate'?GENERATION_PROMPT_VERSION:reviewVersion,input}),...(model===PLUS_REVIEW_MODEL?{model}:{})});
+  const model=kind==='generate'?generationModel:reviewModelFor(input,config);
+  return gate.run(kind,call,{signal,operationKey:await contentDigest({model,kind,promptVersion:kind==='generate'?generationVersion:reviewVersion,input}),...(model===PLUS_REVIEW_MODEL?{model}:{})});
  };
- const service=createLessonService({store,inspect,policyVersion:policyVersion+'|review:'+reviewVersion,generationVersion:GENERATION_PROMPT_VERSION,reviewVersion,
+ const service=createLessonService({store,inspect,policyVersion:policyVersion+'|review:'+reviewVersion+(generationModel===PLUS_GENERATION_MODEL?'|generator:'+generationModel:''),generationVersion,reviewVersion,
   generate:(input,{signal}={})=>charged('generate',input,signal,reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal})),
   revise:allowRevision===false?undefined:(input,{signal}={})=>charged('generate',input,signal,reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal})),
   review:(input,{signal}={})=>runSemanticReview(input,request=>charged('review',request,signal,reserve=>reviewGeneratedSample(request,{config,approved:true,reserve,fetcher,signal})),{singlePlusReview:config.singlePlusReview===true}) });

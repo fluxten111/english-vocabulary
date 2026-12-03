@@ -2,6 +2,18 @@ import {test} from 'node:test';import assert from 'node:assert/strict';import {m
 import * as budget from './q3b-budget.mjs';
 import {contentDigest} from '../content.mjs';
 const plusModel='qwen3.7-plus-2026-05-26';
+test('explicit Plus authoring settles and reuses a generation receipt without extending old review-only authorization',()=>fixture(async d=>{
+ let calls=0;const call=async reserve=>{await reserve(.1);calls++;return {usage:{costCny:.006},text:'Plus generated'};},operationKey='f'.repeat(64);
+ await assert.rejects(()=>createPaidGate(d,{budgetAuthorization:budget.ON_DEMAND_AUTHORIZATION}).run('generate',call,{operationKey,model:plusModel}),/INVALID_PAID_CALL/);assert.equal(calls,0);
+ await createPaidGate(d,{budgetAuthorization:budget.ON_DEMAND_AUTHORIZATION}).run('generate',async reserve=>{await reserve(.01);calls++;return {usage:{costCny:.001}};},{operationKey:'e'.repeat(64)});
+ const old=JSON.parse(await readFile(join(d,'budget.json'))).reservations[0];
+ const options={budgetAuthorization:{...budget.ON_DEMAND_AUTHORIZATION,plusGenerationApproved:true}};
+ assert.equal((await createPaidGate(d,options).run('generate',call,{operationKey,model:plusModel})).text,'Plus generated');
+ assert.equal((await createPaidGate(d,options).run('generate',call,{operationKey,model:plusModel})).text,'Plus generated');assert.equal(calls,2);
+ const view=await budget.readSampleBudget(d);assert.equal(view.knownCny,.007);assert.equal(view.unknownCny,0);assert.equal(view.ceilingCny,1.25);
+ const ledger=JSON.parse(await readFile(join(d,'budget.json')));assert.deepEqual(ledger.reservations[0],old);assert.equal(ledger.authorization.plusGenerationApproved,true);assert.equal(ledger.authorizationHistory.at(-1).authorization.plusGenerationApproved,undefined);
+ const receipt=JSON.parse(await readFile(join(d,'online-paygate.json'))).attempts.at(-1);assert.equal(receipt.kind,'generate');assert.equal(receipt.model,plusModel);
+}));
 test('Plus review settles against its own tenth-yuan reservation and reuses only the bound model',()=>fixture(async d=>{
  const options={budgetAuthorization:budget.ON_DEMAND_AUTHORIZATION};let calls=0;
  await createPaidGate(d,options).run('generate',async reserve=>{calls++;await reserve(.01);return {usage:{costCny:.001}};},{operationKey:'0'.repeat(64)});

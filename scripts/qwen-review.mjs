@@ -1,7 +1,7 @@
 import {SAMPLE_MODEL,RESERVATION_CNY} from './q3b-qwen.mjs';
 import {contentDigest} from '../content.mjs';
 import {reviewDictionary,reviewFields,translationFields,reviewRequestDigest,checkFocusedReview,validBackTranslations} from './semantic-review.mjs';
-export const REVIEW_PROMPT_VERSION='20261203.5';
+export const REVIEW_PROMPT_VERSION='20261203.7';
 export const PLUS_REVIEW_MODEL='qwen3.7-plus-2026-05-26';
 export function reviewModelFor(input,config){
  if(config?.plusReviewApproved!==undefined&&typeof config.plusReviewApproved!=='boolean')throw Error('INVALID_REVIEW_MODE');
@@ -11,7 +11,7 @@ export function reviewProtocolVersion(config){
  if(config?.reviewThinking!==undefined&&typeof config.reviewThinking!=='boolean')throw Error('INVALID_REVIEW_MODE');
  if(config?.singlePlusReview!==undefined&&typeof config.singlePlusReview!=='boolean'||config?.singlePlusReview===true&&config.plusReviewApproved!==true)throw Error('INVALID_REVIEW_MODE');
  reviewModelFor({},config);
- return REVIEW_PROMPT_VERSION+(config?.plusReviewApproved===true?'-plus-20260526':'')+(config?.reviewThinking===true?'-thinking1024':'')+(config?.singlePlusReview===true?'-single20261203c':'');
+ return REVIEW_PROMPT_VERSION+(config?.plusReviewApproved===true?'-plus-20260526':'')+(config?.reviewThinking===true?(config?.singlePlusReview===true?'-comprehensive-thinking512-v1':'-thinking1024'):'')+(config?.singlePlusReview===true?'-single20261203c':'');
 }
 const system=`You are an independent English teaching-material reviewer for Chinese-speaking learners.
 You receive only dictionary evidence and one draft, never the author's conversation.
@@ -149,16 +149,17 @@ export async function reviewGeneratedSample(input,{config,approved=false,reserve
  const fields=reviewFields(input.generated.lesson);
  const messages=mode==='blind_translation'?[{role:'system',content:blindSystem},{role:'user',content:JSON.stringify({auditMode:mode,fields:Object.fromEntries(translationFields(input.generated.lesson).map(key=>[key,fields[key]]))})}]:[{role:'system',content:mode==='legacy'?system:focused+'\n'+tasks[mode==='meaning_recheck'?'meaning':translation?'translation':mode]+(mode==='meaning'||mode==='meaning_recheck'?'\nReturn exactly verdict and issues.':'')},
   {role:'user',content:JSON.stringify({word:input.word,dictionary,draft:input.generated.lesson,...(mode==='legacy'?{}:{auditMode:mode,fieldPaths:Object.keys(fields),...(translation?{translationFields:translationFields(input.generated.lesson),backTranslations:input.backTranslations||[]}:{}),priorIssues:input.priorIssues||[]})})}];
- const thinking=translation&&config.reviewThinking===true;
- const maxTokens=mode==='comprehensive'?1000:thinking?3424:translation||mode==='blind_translation'?2400:1200;
+ const thinking=(translation||mode==='comprehensive')&&config.reviewThinking===true;
+ const thinkingBudget=mode==='comprehensive'?512:1024;
+ const maxTokens=mode==='comprehensive'?(thinking?1512:1000):thinking?3424:translation||mode==='blind_translation'?2400:1200;
  const bytes=new TextEncoder().encode(JSON.stringify(messages)).length;if(bytes>18000)throw Error('SAMPLE_TOO_LARGE');
  if(signal?.aborted)throw Error('CANCELLED');await reserve(reservation);
  if(signal?.aborted)throw Error('CANCELLED');
  // Explicit opt-in experiment, same model and tariff. max_completion_tokens
- // includes reasoning; the separate1024 thinking budget leaves2400 for the answer.
+ // includes reasoning;512/1024 thinking tokens leave1000/2400 for the answer.
  // https://help.aliyun.com/en/model-studio/qwen-api-via-openai-chat-completions
  let response;try{response=await fetcher(base.href.replace(/\/$/,'')+'/chat/completions',{method:'POST',redirect:'error',signal:AbortSignal.timeout(thinking?90000:45000),
-  headers:{Authorization:'Bearer '+config.apiKey,'Content-Type':'application/json'},body:JSON.stringify({model,messages,temperature:0,enable_thinking:thinking,...(thinking?{thinking_budget:1024,max_completion_tokens:maxTokens}:{max_tokens:maxTokens}),response_format:{type:'json_object'}})});}catch{throw Error('QWEN_NETWORK_OR_TIMEOUT');}
+  headers:{Authorization:'Bearer '+config.apiKey,'Content-Type':'application/json'},body:JSON.stringify({model,messages,temperature:0,enable_thinking:thinking,...(thinking?{thinking_budget:thinkingBudget,max_completion_tokens:maxTokens}:{max_tokens:maxTokens}),response_format:{type:'json_object'}})});}catch{throw Error('QWEN_NETWORK_OR_TIMEOUT');}
  if(!response.ok)throw Error('QWEN_HTTP_'+response.status);
  const text=await response.text();if(text.length>100000)throw Error('INVALID_REVIEW');
  let raw,result;try{raw=JSON.parse(text);if(raw.choices?.[0]?.finish_reason!=='stop')throw Error();result=JSON.parse(raw.choices[0].message.content);}catch{throw Error('INVALID_REVIEW');}
@@ -181,7 +182,7 @@ export async function reviewGeneratedSample(input,{config,approved=false,reserve
   }
   const checked=checkFocusedReview(result,input);
   return {...checked,method:'ai',auditMode:mode,inputDigest:await reviewRequestDigest(input),reviewedBy:model+' independent '+mode+' request',reviewedAt:new Date().toISOString(),
-   evidence:'independent-focused-review:'+await contentDigest({protocol:reviewProtocolVersion(config),dictionary,draft:input.generated.lesson,auditMode:mode,result}),usage,rawReview:result,requestedThinking:thinking};
+   evidence:'independent-focused-review:'+await contentDigest({protocol:reviewProtocolVersion(config),dictionary,draft:input.generated.lesson,auditMode:mode,result}),usage,rawReview:result,requestedThinking:thinking,requestedThinkingBudget:thinking?thinkingBudget:0};
  }
  return {approved:result.verdict==='approved',method:'ai',reviewedBy:model+' independent request',reviewedAt:new Date().toISOString(),
   evidence:'independent-ai-review:'+await contentDigest({dictionary,draft:input.generated.lesson,result}),verdict:result.verdict,issues:result.issues,usage,rawReview:result};

@@ -17,7 +17,7 @@ export function createPaidGate(directory,{legacyReconciliation,receiptReconcilia
   const live=()=>{if(signal?.aborted)throw Error('CANCELLED');};live();
   if(!['generate','review'].includes(kind)||typeof call!=='function')throw Error('INVALID_PAID_CALL');
   if(operationKey!==undefined&&(typeof operationKey!=='string'||!/^[a-f0-9]{64}$/.test(operationKey)))throw Error('INVALID_PAID_CALL');
-  if(model!==undefined&&(kind!=='review'||model!==PLUS_REVIEW_MODEL))throw Error('INVALID_PAID_CALL');
+  if(model!==undefined&&(model!==PLUS_REVIEW_MODEL||kind==='generate'&&authorization.plusGenerationApproved!==true))throw Error('INVALID_PAID_CALL');
   const dir=await realpath(directory),root=await realpath(fileURLToPath(new URL('../',import.meta.url))),r=relative(root,dir);
   if(r!=='..'&&!r.startsWith('../')&&!isAbsolute(r))throw Error('PRIVATE_CACHE_REQUIRED');
   const path=join(dir,'online-paygate.json'),recoveryPath=join(dir,'online-paygate-recovery.json');

@@ -3,7 +3,7 @@ import {contentDigest} from './content.mjs';
 import {inspectDictionaryResponse} from './dictionary-provider.mjs';
 import {createLessonService} from './scripts/lesson-service.mjs';
 import {createDurableLessonStore,createDurablePaidGate} from './scripts/durable-lesson-store.mjs';
-import {generateSample,SAMPLE_MODEL,GENERATION_PROMPT_VERSION} from './scripts/q3b-qwen.mjs';
+import {generateSample,SAMPLE_MODEL,generationModelFor,generationProtocolVersion,PLUS_GENERATION_MODEL} from './scripts/q3b-qwen.mjs';
 import {reviewGeneratedSample,reviewProtocolVersion,reviewModelFor} from './scripts/qwen-review.mjs';
 import {runSemanticReview} from './scripts/semantic-review.mjs';
 import {sealMaterial} from './scripts/signed-material.mjs';
@@ -27,7 +27,8 @@ function basicConfig(env,{binding=true}={}){
   if(typeof privateJwk.d!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(privateJwk.d)||publicJwk.d!==undefined||privateJwk.x!==publicJwk.x)throw Error();
  }catch{throw Error('UNCONFIGURED');}
  if(env.LESSON_SINGLE_PLUS_REVIEW_ENABLED==='true'&&env.LESSON_PLUS_REVIEW_APPROVED!=='true')throw Error('UNCONFIGURED');
- return {origin:allowedOrigin(env),accessToken:env.LESSON_ACCESS_TOKEN,mwKey:env.MW_API_KEY,initialExposureNano:Number(baseline),privateJwk,publicJwk,revise:env.LESSON_REVISION_ENABLED==='true',qwen:{apiKey:env.QWEN_API_KEY,baseUrl:endpoint.href,model:SAMPLE_MODEL,reviewThinking:env.LESSON_REVIEW_THINKING_ENABLED==='true',plusReviewApproved:env.LESSON_PLUS_REVIEW_APPROVED==='true',singlePlusReview:env.LESSON_SINGLE_PLUS_REVIEW_ENABLED==='true'}};
+ if(env.LESSON_PLUS_GENERATION_APPROVED==='true'&&env.LESSON_PLUS_REVIEW_APPROVED!=='true')throw Error('UNCONFIGURED');
+ return {origin:allowedOrigin(env),accessToken:env.LESSON_ACCESS_TOKEN,mwKey:env.MW_API_KEY,initialExposureNano:Number(baseline),privateJwk,publicJwk,revise:env.LESSON_REVISION_ENABLED==='true',qwen:{apiKey:env.QWEN_API_KEY,baseUrl:endpoint.href,model:SAMPLE_MODEL,reviewThinking:env.LESSON_REVIEW_THINKING_ENABLED==='true',plusReviewApproved:env.LESSON_PLUS_REVIEW_APPROVED==='true',singlePlusReview:env.LESSON_SINGLE_PLUS_REVIEW_ENABLED==='true',plusGenerationApproved:env.LESSON_PLUS_GENERATION_APPROVED==='true'}};
 }
 function authorized(request,token){
  const value=request.headers.get('Authorization')||'',expected='Bearer '+token;let mismatch=value.length^expected.length;
@@ -68,11 +69,11 @@ export class LessonCoordinator {
     privateKey=await crypto.subtle.importKey('jwk',config.privateJwk,'Ed25519',false,['sign']);const publicKey=await crypto.subtle.importKey('jwk',config.publicJwk,'Ed25519',false,['verify']);
     const probe=new TextEncoder().encode('v012-cloud-key-check');if(!await crypto.subtle.verify('Ed25519',publicKey,await crypto.subtle.sign('Ed25519',privateKey,probe),probe))throw Error();
    }catch{throw Error('UNCONFIGURED');}
-   const gate=createDurablePaidGate(this.storage,{initialExposureNano:config.initialExposureNano});await gate.snapshot();
-   const store=createDurableLessonStore(this.storage),reviewVersion=reviewProtocolVersion(config.qwen);
+   const gate=createDurablePaidGate(this.storage,{initialExposureNano:config.initialExposureNano,plusGenerationApproved:config.qwen.plusGenerationApproved});await gate.snapshot();
+   const store=createDurableLessonStore(this.storage),reviewVersion=reviewProtocolVersion(config.qwen),generationVersion=generationProtocolVersion(config.qwen),generationModel=generationModelFor(config.qwen);
    const paid=async(kind,input,signal,call)=>{
-    const model=kind==='generate'?SAMPLE_MODEL:reviewModelFor(input,config.qwen);
-    const task=gate.run(kind,call,{signal,model,operationKey:await contentDigest({model,kind,promptVersion:kind==='generate'?GENERATION_PROMPT_VERSION:reviewVersion,input})});
+    const model=kind==='generate'?generationModel:reviewModelFor(input,config.qwen);
+    const task=gate.run(kind,call,{signal,model,operationKey:await contentDigest({model,kind,promptVersion:kind==='generate'?generationVersion:reviewVersion,input})});
     // Settle a request already sent when the browser disconnects. The signal
     // still prevents starting any subsequent review or correction.
     this.state.waitUntil?.(task.catch(()=>{}));return task;
@@ -84,7 +85,7 @@ export class LessonCoordinator {
     const response=await this.fetcher(url,{headers:{Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(12000)});if(!response.ok)throw Error('DICTIONARY_UNAVAILABLE');
     const text=await response.text();if(text.length>1000000)throw Error('DICTIONARY_UNAVAILABLE');return inspectDictionaryResponse(JSON.parse(text),word);
    };
-   const service=createLessonService({store,inspect,policyVersion:'independent-ai-A-20261130.2|review:'+reviewVersion,generationVersion:GENERATION_PROMPT_VERSION,reviewVersion,generate,...(config.revise?{revise:generate}:{}),review:(input,{signal}={})=>runSemanticReview(input,request=>paid('review',request,signal,reserve=>reviewGeneratedSample(request,{config:config.qwen,approved:true,reserve,fetcher:this.fetcher,signal})),{singlePlusReview:config.qwen.singlePlusReview})});
+   const service=createLessonService({store,inspect,policyVersion:'independent-ai-A-20261130.2|review:'+reviewVersion+(generationModel===PLUS_GENERATION_MODEL?'|generator:'+generationModel:''),generationVersion,reviewVersion,generate,...(config.revise?{revise:generate}:{}),review:(input,{signal}={})=>runSemanticReview(input,request=>paid('review',request,signal,reserve=>reviewGeneratedSample(request,{config:config.qwen,approved:true,reserve,fetcher:this.fetcher,signal})),{singlePlusReview:config.qwen.singlePlusReview})});
    return {service,privateKey,publicKey:config.publicJwk};
   })();return this.runtime;
  }

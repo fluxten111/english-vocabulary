@@ -26,6 +26,17 @@ test('bounded other-sense evidence reaches the model unchanged and malformed con
  for(const contrastSenses of [[{senseId:'ice#2',definition:'x'.repeat(301),examples:[]}],Array(4).fill(dictionaryContext.contrastSenses[0])])await assert.rejects(()=>sample.generateSample({...input,dictionaryContext:{...dictionaryContext,contrastSenses}},{...options,reserve:()=>assert.fail('invalid contrasts must not reserve')}),/INVALID_DICTIONARY_CONTEXT/);
  assert.equal(calls,1);
 });
+test('generation preserves mixed optional teaching and raw evidence for independent review',async()=>{
+ const draft={...lesson,confusion:[{word:'frost',differenceZh:'frost 与 ice 含义不同；frost 更常见。'},{word:'water',differenceZh:'water 是液态的水；ice 是水凝固后的固态。'}]};
+ const rawOutput=JSON.stringify(draft),result=await sample.generateSample(input,{config,approved:true,reserve:async()=>{},fetcher:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:rawOutput}}],usage:{prompt_tokens:100,completion_tokens:50}})});
+ assert.deepEqual(result.lesson,draft);assert.equal(result.rawOutput,rawOutput);assert.equal(result.status,'review_required');assert.equal(result.checked,false);
+});
+test('Plus generation is explicitly approved, priced and versioned without changing the default Flash path',async()=>{
+ const order=[];const result=await sample.generateSample(input,{config:{...config,plusGenerationApproved:true},approved:true,reserve:async amount=>order.push(amount),fetcher:async(url,request)=>{const body=JSON.parse(request.body);assert.equal(body.model,'qwen3.7-plus-2026-05-26');assert.equal(body.enable_thinking,false);order.push('fetch');return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}});}});
+ assert.deepEqual(order,[.1,'fetch']);assert.equal(result.model,'qwen3.7-plus-2026-05-26');assert.equal(result.reservationCny,.1);assert.equal(result.usage.costCny,.0006);
+ assert.notEqual(sample.generationProtocolVersion(config),sample.generationProtocolVersion({...config,plusGenerationApproved:true}));
+ await assert.rejects(()=>sample.generateSample(input,{config:{...config,plusGenerationApproved:'true'},approved:true,reserve:()=>assert.fail('invalid approval must not reserve')}),/INVALID_GENERATION_MODE/);
+});
 
 test('no paid request occurs without approval, a key and the approved endpoint/model',async()=>{
   let calls=0;

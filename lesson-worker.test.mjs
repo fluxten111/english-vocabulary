@@ -15,6 +15,14 @@ class MemoryStorage {
 const identity={word:'ice',senseId:'ice#1',accent:'US',difficulty:'basic',version:'TEST-1'};
 const flashModel='qwen3.7-flash-2026-07-15',plusModel='qwen3.7-plus-2026-05-26';
 const origin='https://site.example';
+test('durable Plus generation needs its own explicit approval and remains charged to its model after restart',async()=>{
+ const storage=new MemoryStorage(),operationKey='f'.repeat(64);let calls=0;
+ const call=async reserve=>{await reserve(.1);calls++;return {usage:{costCny:.006},text:'Plus generated'};};
+ await assert.rejects(()=>createDurablePaidGate(storage,{initialExposureNano:0}).run('generate',call,{operationKey,model:plusModel}),/INVALID_PAID_MODEL/);assert.equal(calls,0);
+ const gate=createDurablePaidGate(storage,{initialExposureNano:0,plusGenerationApproved:true});assert.equal((await gate.run('generate',call,{operationKey,model:plusModel})).text,'Plus generated');
+ const restarted=createDurablePaidGate(storage,{initialExposureNano:0,plusGenerationApproved:true});await restarted.run('generate',()=>assert.fail('duplicate charge'),{operationKey,model:plusModel});assert.equal(calls,1);
+ const snapshot=await restarted.snapshot();assert.equal(snapshot.knownNano,6000000);assert.equal(snapshot.receipts[0].kind,'generate');assert.equal(snapshot.receipts[0].model,plusModel);
+});
 const lesson={status:'candidate',reasonZh:'',word:'ice',targetSense:'frozen water',partOfSpeech:'noun',cueEn:'Frozen water.',definitionEn:'Water that is frozen.',definitionZh:'冰',examples:[{en:'The ice melted.',zh:'冰化了。'},{en:'Put ice in the glass.',zh:'往杯里放冰。'},{en:'There is ice outside.',zh:'外面有冰。'}],usage:[{en:'a piece of ice',zh:'一块冰'}],forms:[],confusion:[],explanationZh:'通常不可数，可用量词计数。'};
 const dictionary=[{meta:{id:'ice'},hwi:{hw:'ice',prs:[{ipa:'aɪs',sound:{audio:'ice00001'}}]},fl:'noun',def:[{sseq:[[['sense',{sn:'1',dt:[['text','frozen water'],['vis',[{t:'Ice covered the lake.'}]]]}]]]}]}];
 const chinesePaths=['definitionZh','examples[0].zh','examples[1].zh','examples[2].zh','usage[0].zh','explanationZh'];
@@ -79,6 +87,15 @@ test('single Plus cloud trial requires Plus permission, signs the full review an
  assert.deepEqual(t.calls.filter(call=>call.options.body).map(call=>JSON.parse(call.options.body).model),[flashModel,plusModel]);
  const snapshot=await createDurablePaidGate(t.storage,{initialExposureNano:0}).snapshot();assert.equal(snapshot.knownNano,660000);assert.equal(snapshot.receipts.length,2);
  t.restart();assert.equal((await (await t.send()).json()).status,'ready');assert.equal(t.calls.length,3);
+});
+test('explicit cloud Plus authoring generates a fresh model-bound draft instead of reusing the Flash material',async()=>{
+ const checkedFields=['word','targetSense','partOfSpeech','cueEn','definitionEn','definitionZh','explanationZh','examples[0].en','examples[0].zh','examples[1].en','examples[1].zh','examples[2].en','examples[2].zh','usage[0].en','usage[0].zh'];
+ const t=await fixture({flags:{LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_PLUS_REVIEW_APPROVED:'true'},provider:async input=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(input.auditMode?{verdict:'approved',issues:[],checkedFields}:lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}})});
+ const before=await (await t.send()).json();assert.equal(before.status,'ready');assert.equal(t.calls.length,3);
+ t.env.LESSON_PLUS_GENERATION_APPROVED='true';t.restart();const after=await (await t.send()).json();assert.equal(after.status,'ready');assert.equal(t.calls.length,6);
+ assert.deepEqual(t.calls.filter(call=>call.options.body).map(call=>JSON.parse(call.options.body).model),[flashModel,plusModel,plusModel,plusModel]);
+ const state=await createDurablePaidGate(t.storage,{initialExposureNano:0}).snapshot();assert.equal(state.receipts.length,4);assert.equal(state.knownNano,1860000);assert.deepEqual(state.receipts.map(x=>x.reservationNano),[10000000,100000000,100000000,100000000]);
+ t.restart();await t.send();assert.equal(t.calls.length,6);assert.notEqual(after.content.serviceProof.record.reviewEvidence,before.content.serviceProof.record.reviewEvidence);
 });
 test('cloud signing mismatch fails before dictionary or model requests',async()=>{
  const t=await fixture(),pair=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);t.env.LESSON_SIGNING_PUBLIC_JWK=JSON.stringify(await crypto.subtle.exportKey('jwk',pair.publicKey));
