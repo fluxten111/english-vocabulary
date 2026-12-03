@@ -98,4 +98,39 @@ test('cancellation during dictionary lookup or cached draft acquisition never st
   await assert.rejects(()=>createLessonService(options).lookup('ice',{signal:controller.signal}),/CANCELLED/);assert.equal(generations,0);
  }
 }));
+test('cancelling one subscriber does not cancel another subscriber sharing the same new word',()=>fixture(async store=>{
+ let finish,generations=0,reviews=0;const a=new AbortController(),b=new AbortController();
+ const service=createLessonService({store,policyVersion:'independent-subscribers',inspect:async()=>({candidates:[candidate]}),generate:async()=>{generations++;return new Promise(resolve=>finish=resolve);},review:async()=>{reviews++;return {approved:true,reviewedBy:'TEST',reviewedAt:'2026-12-03T00:00:00Z',evidence:'TEST'};}});
+ const first=service.lookup('ice',{signal:a.signal}),second=service.lookup('ice',{signal:b.signal}),cancelled=assert.rejects(first,/CANCELLED/);
+ while(!finish)await new Promise(setImmediate);a.abort();finish(generated);await cancelled;
+ const result=await second;assert.equal(result.status,'ready');assert.equal(b.signal.aborted,false);assert.deepEqual([generations,reviews],[1,1]);
+}));
+test('all subscribers may cancel while a later caller safely resumes the saved draft',()=>fixture(async store=>{
+ let finish,generations=0,reviews=0;const a=new AbortController(),b=new AbortController();
+ const service=createLessonService({store,policyVersion:'all-subscribers-cancel',inspect:async()=>({candidates:[candidate]}),generate:async()=>{generations++;return new Promise(resolve=>finish=resolve);},review:async()=>{reviews++;return {approved:true,reviewedBy:'TEST',reviewedAt:'2026-12-03T00:00:00Z',evidence:'TEST'};}});
+ const first=service.lookup('ice',{signal:a.signal}),second=service.lookup('ice',{signal:b.signal}),cancelled=Promise.all([assert.rejects(first,/CANCELLED/),assert.rejects(second,/CANCELLED/)]);
+ while(!finish)await new Promise(setImmediate);a.abort();b.abort();const resumed=service.lookup('ice');finish(generated);await cancelled;
+ assert.equal((await resumed).status,'ready');assert.deepEqual([generations,reviews],[1,1]);assert.equal((await service.lookup('ice')).status,'ready');
+ const aborted=new AbortController();aborted.abort();await assert.rejects(()=>service.lookup('ice',{signal:aborted.signal}),/CANCELLED/);assert.deepEqual([generations,reviews],[1,1]);
+}));
+test('a restarted service reads its policy-bound ready cache before querying an unavailable dictionary',()=>fixture(async store=>{
+ let inspections=0,generations=0;const options={store,policyVersion:'cache-before-network',inspect:async()=>{inspections++;return {candidates:[candidate]};},generate:async()=>{generations++;return generated;},review:async()=>({approved:true,reviewedBy:'TEST',reviewedAt:'2026-12-03T00:00:00Z',evidence:'TEST'})};
+ const original=await createLessonService(options).lookup('ice');assert.equal(original.status,'ready');
+ const offline=createLessonService({...options,inspect:()=>assert.fail('ready cache must not require dictionary network'),generate:()=>assert.fail('cached material must not be regenerated')});
+ assert.deepEqual(await offline.lookup('ice'),original);assert.deepEqual([inspections,generations],[1,1]);
+ await assert.rejects(()=>createLessonService({...options,policyVersion:'new-policy',inspect:async()=>{throw Error('DICTIONARY_OFFLINE');}}).lookup('ice'),/DICTIONARY_OFFLINE/);
+}));
+test('cache-first rejects mismatched dictionary evidence without falling through to paid generation',()=>fixture(async store=>{
+ const options={store,policyVersion:'cache-binding',inspect:async()=>({candidates:[candidate]}),generate:async()=>generated,review:async()=>({approved:true,reviewedBy:'TEST',reviewedAt:'2026-12-03T00:00:00Z',evidence:'TEST'})};
+ await createLessonService(options).lookup('ice');const original=await store.exportBackup();
+ for(const change of [row=>row.value.admission.candidate.headword='water',row=>row.value.admission.candidate.senseId='other-sense',row=>row.value.admission.candidate.pronunciations[0].ipa='wrong']){
+  const backup=structuredClone(original),row=Object.values(backup.entries).find(x=>x.value.status==='ready');change(row);row.digest=await contentDigest({identity:row.identity,value:row.value});
+  await fixture(async restored=>{await restored.restore(backup);const before=await restored.exportBackup();await assert.rejects(()=>createLessonService({...options,store:restored,inspect:()=>assert.fail('bad ready evidence cannot become a miss'),generate:()=>assert.fail('bad ready evidence cannot cause another payment')}).lookup('ice'),/INVALID_CACHE/);assert.deepEqual(await restored.exportBackup(),before);});
+ }
+}));
+test('legacy ready rows reuse matching retained dictionary evidence without changing their immutable records',()=>fixture(async store=>{
+ const options={store,policyVersion:'legacy-cache-binding',inspect:async()=>({candidates:[candidate]}),generate:async()=>generated,review:async()=>({approved:true,reviewedBy:'TEST',reviewedAt:'2026-12-03T00:00:00Z',evidence:'TEST'})};
+ await createLessonService(options).lookup('ice');const backup=await store.exportBackup(),row=Object.values(backup.entries).find(x=>x.value.status==='ready');delete row.value.admission;row.digest=await contentDigest({identity:row.identity,value:row.value});
+ await fixture(async restored=>{await restored.restore(backup);const before=await restored.exportBackup();assert.deepEqual(await createLessonService({...options,store:restored,inspect:()=>assert.fail('retained dictionary evidence must be reused')}).lookup('ice'),row.value);assert.deepEqual(await restored.exportBackup(),before);});
+}));
 

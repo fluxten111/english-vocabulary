@@ -1,0 +1,175 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createLessonWorker,LessonCoordinator} from './lesson-worker.mjs';
+import {createDurableLessonStore,createDurablePaidGate} from './scripts/durable-lesson-store.mjs';
+import {checkReviewedContent,contentDigest} from './content.mjs';
+
+class MemoryStorage {
+ constructor(){this.rows=new Map();this.queue=Promise.resolve();this.fail=null;}
+ async get(key){return structuredClone(this.rows.get(key));}
+ async put(key,value){if(this.fail?.(key,value))throw Error('TEST_STORAGE_FAILURE');this.rows.set(key,structuredClone(value));}
+ transaction(fn){const task=this.queue.then(async()=>{const rows=structuredClone(this.rows);const tx={get:async key=>structuredClone(rows.get(key)),put:async(key,value)=>{if(this.fail?.(key,value))throw Error('TEST_STORAGE_FAILURE');rows.set(key,structuredClone(value));}};const value=await fn(tx);this.rows=rows;return value;});this.queue=task.catch(()=>{});return task;}
+}
+const identity={word:'ice',senseId:'ice#1',accent:'US',difficulty:'basic',version:'TEST-1'};
+const flashModel='qwen3.7-flash-2026-07-15',plusModel='qwen3.7-plus-2026-05-26';
+const origin='https://site.example';
+const lesson={status:'candidate',reasonZh:'',word:'ice',targetSense:'frozen water',partOfSpeech:'noun',cueEn:'Frozen water.',definitionEn:'Water that is frozen.',definitionZh:'冰',examples:[{en:'The ice melted.',zh:'冰化了。'},{en:'Put ice in the glass.',zh:'往杯里放冰。'},{en:'There is ice outside.',zh:'外面有冰。'}],usage:[{en:'a piece of ice',zh:'一块冰'}],forms:[],confusion:[],explanationZh:'通常不可数，可用量词计数。'};
+const dictionary=[{meta:{id:'ice'},hwi:{hw:'ice',prs:[{ipa:'aɪs',sound:{audio:'ice00001'}}]},fl:'noun',def:[{sseq:[[['sense',{sn:'1',dt:[['text','frozen water'],['vis',[{t:'Ice covered the lake.'}]]]}]]]}]}];
+const chinesePaths=['definitionZh','examples[0].zh','examples[1].zh','examples[2].zh','usage[0].zh','explanationZh'];
+const approved=input=>input.auditMode==='blind_translation'?{translations:chinesePaths.map(field=>({field,backTranslationEn:'Literal synthetic meaning of '+field,literalMeaningEn:'Literal synthetic explanation.'}))}:input.auditMode==='translation'?{verdict:'approved',issues:[],checks:chinesePaths.map(field=>({field,backTranslationEn:input.backTranslations.find(row=>row.field===field).backTranslationEn,comparisonEn:'The synthetic meanings agree.',judgment:'equivalent'}))}:{verdict:'approved',issues:[]};
+async function fixture({baseline='0',provider,flags={}}={}){
+ const storage=new MemoryStorage(),calls=[],background=[];let quotaCalls=0,doCalls=0;
+ const pair=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+ const publicKey=await crypto.subtle.exportKey('jwk',pair.publicKey);
+ const env={ALLOWED_ORIGIN:origin,LESSON_ACCESS_TOKEN:'TEST_ONLY_'+crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().replaceAll('-',''),LESSON_GENERATION_ENABLED:'true',LESSON_ADMISSION_APPROVED:'true',MW_AUTOMATIC_QUERIES_APPROVED:'true',MW_RETENTION_APPROVED:'true',MW_API_KEY:'TEST-MW-KEY',QWEN_API_KEY:'TEST-QWEN-KEY',QWEN_BASE_URL:'https://test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',LESSON_INITIAL_EXPOSURE_NANO:baseline,LESSON_SIGNING_PRIVATE_JWK:JSON.stringify(await crypto.subtle.exportKey('jwk',pair.privateKey)),LESSON_SIGNING_PUBLIC_JWK:JSON.stringify(publicKey),...flags};
+ const fetcher=async(url,options)=>{calls.push({url:String(url),options});if(String(url).startsWith('https://www.dictionaryapi.com/'))return Response.json(dictionary);const input=JSON.parse(JSON.parse(options.body).messages[1].content);return provider?provider(input,calls):Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(input.auditMode?approved(input):lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}});};
+ env.QUOTA={getByName:name=>{assert.equal(name,'learners');return {fetch:async()=>{quotaCalls++;return new Response('ok');}};}};
+ const state={storage,waitUntil:task=>background.push(task)};let coordinator=new LessonCoordinator(state,env,{fetcher});
+ env.LESSONS={getByName:name=>{assert.equal(name,'personal');return {fetch:request=>{doCalls++;return coordinator.fetch(request);}};}};
+ const worker=createLessonWorker();
+ const request=({token=env.LESSON_ACCESS_TOKEN,from=origin,method='POST',word='ice',wordId='word-id',requestId='request-id',path='/api/lookup',signal}={})=>new Request('https://service.example'+path,{method,signal,headers:{Origin:from,...(token?{Authorization:'Bearer '+token}:{}),'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({word,wordId,requestId})}:{})});
+ return {env,storage,calls,publicKey,request,send:options=>worker.fetch(request(options),env),backgroundDone:()=>Promise.all(background),restart:()=>{coordinator=new LessonCoordinator(state,env,{fetcher});},get quotaCalls(){return quotaCalls;},get doCalls(){return doCalls;}};
+}
+test('cloud admission rejects missing auth, foreign origins, disabled flags and unsafe configuration before the coordinator',async()=>{
+ const t=await fixture();
+ for(const options of [{token:''},{token:'wrong'},{from:'https://foreign.example'}])assert.equal((await t.send(options)).status,403);
+ assert.equal(t.doCalls,0);assert.equal(t.calls.length,0);
+ for(const [key,value]of [['LESSON_GENERATION_ENABLED','false'],['LESSON_ADMISSION_APPROVED','false'],['MW_RETENTION_APPROVED','false'],['QWEN_BASE_URL','http://unsafe.example/v1'],['LESSON_INITIAL_EXPOSURE_NANO',undefined],['LESSON_ACCESS_TOKEN','short'],['LESSON_SIGNING_PRIVATE_JWK','{}'],['QUOTA',undefined]]){
+  const old=t.env[key];t.env[key]=value;const response=await t.send();assert.equal(response.status,503,key);assert.equal((await response.json()).code,'UNCONFIGURED');t.env[key]=old;
+ }
+ assert.equal(t.calls.length,0);
+});
+test('cloud preflight exposes only the exact site, POST and content/auth headers without dispatching work',async()=>{
+ const t=await fixture(),response=await t.send({method:'OPTIONS',token:''});
+ assert.equal(response.status,204);assert.equal(response.headers.get('Access-Control-Allow-Origin'),origin);assert.equal(response.headers.get('Access-Control-Allow-Methods'),'POST');assert.equal(response.headers.get('Access-Control-Allow-Headers'),'Content-Type, Authorization');
+ assert.equal(t.doCalls,0);assert.equal(t.calls.length,0);assert.equal((await t.send({method:'GET'})).status,404);
+});
+test('cloud generation signs only independently approved material and reuses durable ready content after restart',async()=>{
+ const t=await fixture(),response=await t.send(),body=await response.json();assert.equal(response.status,200);assert.equal(body.status,'ready');
+ await checkReviewedContent({normalized:'ice'},body.content,[],[t.publicKey]);assert.equal(body.content.serviceProof.record.method,'ai');assert.equal(t.calls.length,5);assert.equal(t.quotaCalls,1);
+ const models=t.calls.filter(call=>call.options.body).map(call=>JSON.parse(call.options.body));assert.equal(models.length,4);assert(models.every(call=>call.model==='qwen3.7-flash-2026-07-15'));
+ const raw=JSON.stringify(body);assert(!raw.includes('TEST-MW-KEY'));assert(!raw.includes('TEST-QWEN-KEY'));assert(!raw.includes('rawOutput'));
+ t.restart();const reused=await (await t.send({requestId:'second',wordId:'legacy " <id> & value'})).json();assert.equal(reused.status,'ready');assert.equal(reused.requestId,'second');assert.equal(reused.wordId,'legacy " <id> & value');assert.equal(t.calls.length,5);
+ const snapshot=await createDurablePaidGate(t.storage,{initialExposureNano:0}).snapshot();assert.equal(snapshot.receipts.length,4);assert.equal(snapshot.knownNano,240000);assert.equal(snapshot.unknownNano,0);assert.equal(snapshot.initialExposureNano,0);
+});
+test('cloud explicit Plus approval changes independent reviewers while generation and blind translation stay Flash',async()=>{
+ const t=await fixture({flags:{LESSON_PLUS_REVIEW_APPROVED:'true'}}),response=await t.send();assert.equal((await response.json()).status,'ready');
+ const models=t.calls.filter(call=>call.options.body).map(call=>JSON.parse(call.options.body).model);assert.deepEqual(models,[flashModel,plusModel,flashModel,plusModel]);
+ const snapshot=await createDurablePaidGate(t.storage,{initialExposureNano:0}).snapshot();assert.deepEqual(snapshot.receipts.map(row=>row.model),models);assert.deepEqual(snapshot.receipts.map(row=>row.reservationNano),[10000000,100000000,10000000,100000000]);
+ t.restart();assert.equal((await (await t.send()).json()).status,'ready');assert.equal(t.calls.length,5,'Plus-approved ready content is reused without another provider request');
+});
+test('cloud switching to Plus retains the Flash draft and obtains fresh model-bound review approvals',async()=>{
+ const t=await fixture(),before=await (await t.send()).json();assert.equal(before.status,'ready');assert.equal(t.calls.length,5);
+ t.env.LESSON_PLUS_REVIEW_APPROVED='true';t.restart();const after=await (await t.send()).json();assert.equal(after.status,'ready');assert.equal(t.calls.length,9);
+ const models=t.calls.filter(call=>call.options.body).map(call=>JSON.parse(call.options.body).model);assert.deepEqual(models,[flashModel,flashModel,flashModel,flashModel,plusModel,flashModel,plusModel]);
+ assert.notEqual(after.content.serviceProof.record.reviewEvidence,before.content.serviceProof.record.reviewEvidence);
+ const snapshot=await createDurablePaidGate(t.storage,{initialExposureNano:0}).snapshot();assert.equal(snapshot.receipts.length,7);assert.equal(snapshot.knownNano,1500000);assert.equal(snapshot.unknownNano,0);
+});
+test('cloud signing mismatch fails before dictionary or model requests',async()=>{
+ const t=await fixture(),pair=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);t.env.LESSON_SIGNING_PUBLIC_JWK=JSON.stringify(await crypto.subtle.exportKey('jwk',pair.publicKey));
+ const response=await t.send();assert.equal(response.status,503);assert.equal((await response.json()).code,'UNCONFIGURED');assert.equal(t.calls.length,0);
+ const second=await fixture(),privateJwk=JSON.parse(second.env.LESSON_SIGNING_PRIVATE_JWK);privateJwk.d=(await crypto.subtle.exportKey('jwk',pair.privateKey)).d;second.env.LESSON_SIGNING_PRIVATE_JWK=JSON.stringify(privateJwk);
+ assert.equal((await second.send()).status,503);assert.equal(second.calls.length,0,'matching public fields cannot hide an unrelated private signing key');
+});
+test('cloud concurrent subscribers share one generated lesson while preserving their own request IDs',async()=>{
+ const t=await fixture(),responses=await Promise.all([t.send({requestId:'first'}),t.send({requestId:'second'})]);
+ const bodies=await Promise.all(responses.map(response=>response.json()));assert.deepEqual(bodies.map(body=>body.requestId),['first','second']);assert(bodies.every(body=>body.status==='ready'));assert.equal(t.calls.length,5);assert.equal(t.quotaCalls,1);
+});
+test('cloud unknown usage keeps its reservation and blocks every new paid call across restart',async()=>{
+ const t=await fixture({provider:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(lesson)}}]})});
+ assert.equal((await t.send()).status,429);assert.equal(t.calls.length,2);t.restart();assert.equal((await t.send()).status,429);assert.equal(t.calls.length,3,'dictionary may be rechecked, but the model is never retried');
+ const snapshot=await createDurablePaidGate(t.storage,{initialExposureNano:0}).snapshot();assert.equal(snapshot.status,'blocked');assert.equal(snapshot.unknownNano,10000000);assert.equal(snapshot.knownNano,0);assert.equal(snapshot.receipts.length,1);
+});
+test('cloud disconnect settles an already sent operation without starting a paid review',async()=>{
+ let release,started;const begun=new Promise(resolve=>started=resolve),t=await fixture({provider:async()=>{started();return new Promise(resolve=>release=resolve);}});
+ const controller=new AbortController(),pending=t.send({signal:controller.signal});await begun;controller.abort();
+ release(Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}}));assert.equal((await pending).status,503);await t.backgroundDone();
+ const snapshot=await createDurablePaidGate(t.storage,{initialExposureNano:0}).snapshot();assert.equal(snapshot.knownNano,60000);assert.equal(snapshot.unknownNano,0);assert.equal(snapshot.receipts.length,1);assert.equal(t.calls.length,2);
+});
+test('cloud admission rejects malformed JSON and invalid word forms without dispatching a model',async()=>{
+ const t=await fixture();assert.equal((await t.send({word:'ice/pear'})).status,400);assert.equal(t.calls.length,0);
+ const response=await createLessonWorker().fetch(new Request('https://service.example/api/lookup',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+t.env.LESSON_ACCESS_TOKEN,'Content-Type':'application/json'},body:'{'}),t.env);assert.equal(response.status,400);assert.equal(t.calls.length,0);
+});
+test('durable lessons stay immutable, deduplicate concurrent generation and validate digests after restart',async()=>{
+ const storage=new MemoryStorage(),store=createDurableLessonStore(storage);let calls=0;
+ const generate=async()=>{calls++;return {text:'kept'};};const [a,b]=await Promise.all([store.getOrCreate(identity,generate),store.getOrCreate(identity,generate)]);assert.deepEqual(a,b);assert.equal(calls,1);
+ assert.deepEqual(await createDurableLessonStore(storage).getOrCreate(identity,async()=>assert.fail('immutable cache generated twice')),a);
+ const backup=await store.exportBackup(),key=await contentDigest(identity);assert.deepEqual(backup.entries[key],a);
+});
+test('durable lesson corruption and failed persistence never expose false cached content',async()=>{
+ const storage=new MemoryStorage(),store=createDurableLessonStore(storage);await store.getOrCreate(identity,async()=>({text:'kept'}));
+ const key='lesson:'+await contentDigest(identity),row=await storage.get(key);row.value.text='changed';await storage.put(key,row);await assert.rejects(()=>createDurableLessonStore(storage).get(identity),/INVALID_CACHE/);
+ const next=new MemoryStorage();next.fail=key=>key.startsWith('lesson:');await assert.rejects(()=>createDurableLessonStore(next).getOrCreate(identity,async()=>({text:'not saved'})),/STORAGE/);next.fail=null;assert.equal(await createDurableLessonStore(next).get(identity),null);
+});
+test('durable paid receipts retain the initial exposure and bound actual results without any request-count limit',async()=>{
+ const storage=new MemoryStorage(),gate=createDurablePaidGate(storage,{initialExposureNano:1230000000});let calls=0;
+ const operationKey='1'.repeat(64),run=()=>gate.run('generate',async reserve=>{calls++;await reserve(.01);return {usage:{costCny:.001},text:'retained'};},{operationKey});
+ assert.equal((await run()).text,'retained');assert.equal((await run()).text,'retained');assert.equal(calls,1);
+ const restarted=createDurablePaidGate(storage,{initialExposureNano:1230000000});assert.equal((await restarted.run('generate',()=>assert.fail('duplicate paid request'),{operationKey})).text,'retained');
+ const snapshot=await restarted.snapshot();assert.equal(snapshot.initialExposureNano,1230000000);assert.equal(snapshot.knownNano,1000000);assert.equal(snapshot.unknownNano,0);
+ await assert.rejects(()=>createDurablePaidGate(storage,{initialExposureNano:0}).snapshot(),/BASELINE/);
+ const fresh=new MemoryStorage(),free=createDurablePaidGate(fresh,{initialExposureNano:0});for(let i=0;i<130;i++)await free.run('review',async reserve=>{await reserve(.01);return {usage:{costCny:0}};},{operationKey:await contentDigest({i})});assert.equal((await free.snapshot()).receipts.length,130);
+});
+test('durable running reservations survive restart and cannot exceed the original money ceiling',async()=>{
+ const storage=new MemoryStorage(),gate=createDurablePaidGate(storage,{initialExposureNano:1240000001});let calls=0;
+ await assert.rejects(()=>gate.run('generate',async reserve=>{await reserve(.01);calls++;return {usage:{costCny:0}};},{operationKey:'2'.repeat(64)}),/BUDGET_EXHAUSTED/);assert.equal(calls,0);
+ const interrupted=new MemoryStorage(),first=createDurablePaidGate(interrupted,{initialExposureNano:0});let release,started;const begun=new Promise(resolve=>started=resolve);
+ const pending=first.run('generate',async reserve=>{await reserve(.01);started();return new Promise(resolve=>release=resolve);},{operationKey:'3'.repeat(64)});await begun;
+ await assert.rejects(()=>createDurablePaidGate(interrupted,{initialExposureNano:0}).run('review',()=>assert.fail('running call retried'),{operationKey:'4'.repeat(64)}),/GENERATION_BLOCKED/);
+ release({usage:{costCny:0}});await pending;assert.equal((await first.snapshot()).knownNano,0);
+});
+test('durable receipt corruption fails closed and never starts another provider call',async()=>{
+ const storage=new MemoryStorage(),gate=createDurablePaidGate(storage,{initialExposureNano:0}),operationKey='5'.repeat(64);
+ await gate.run('generate',async reserve=>{await reserve(.01);return {usage:{costCny:.001},rawOutput:'kept'};},{operationKey});
+ const key=[...storage.rows.keys()].find(key=>key.startsWith('paid:receipt:')),row=await storage.get(key);row.result.rawOutput='changed';await storage.put(key,row);
+ await assert.rejects(()=>createDurablePaidGate(storage,{initialExposureNano:0}).run('generate',()=>assert.fail('tampered receipt invoked provider'),{operationKey}),/INVALID_RECEIPT/);
+});
+test('durable ledger removal or dropping a retained receipt cannot reset charged exposure on restart',async()=>{
+ for(const corruption of ['missing ledger','dropped receipt']){
+  const storage=new MemoryStorage(),gate=createDurablePaidGate(storage,{initialExposureNano:0});
+  await gate.run('generate',async reserve=>{await reserve(.01);return {usage:{costCny:.001}};},{operationKey:'6'.repeat(64)});
+  if(corruption==='missing ledger')storage.rows.delete('paid:ledger');else{const ledger=await storage.get('paid:ledger');ledger.receiptKeys=[];await storage.put('paid:ledger',ledger);}
+  await assert.rejects(()=>createDurablePaidGate(storage,{initialExposureNano:0}).snapshot(),/INVALID_RECEIPT/,corruption);
+ }
+});
+test('durable completed receipts prevent duplicate charging when saving teaching content fails',async()=>{
+ const t=await fixture();let failed=false;t.storage.fail=(key,value)=>{if(!failed&&key.startsWith('lesson:')&&value?.value?.generated){failed=true;return true;}return false;};
+ assert.equal((await t.send()).status,503);assert.equal(t.calls.length,2);t.storage.fail=null;t.restart();const response=await t.send();assert.equal(response.status,200);assert.equal((await response.json()).status,'ready');assert.equal(t.calls.length,6,'the saved generation receipt is reused before the three review calls');
+});
+test('durable final material persistence failure reuses all completed generation and review receipts',async()=>{
+ const t=await fixture();let failed=false;t.storage.fail=(key,value)=>{if(!failed&&key.startsWith('lesson:')&&value?.value?.status==='ready'){failed=true;return true;}return false;};
+ assert.equal((await t.send()).status,503);assert.equal(t.calls.length,5);t.storage.fail=null;t.restart();const response=await t.send();assert.equal((await response.json()).status,'ready');assert.equal(t.calls.length,6,'only the dictionary is rechecked; all four paid responses are retained');
+});
+test('durable Plus review reserves ten fen, binds its actual model and reuses the result after restart',async()=>{
+ const storage=new MemoryStorage(),gate=createDurablePaidGate(storage,{initialExposureNano:1140000000}),operationKey='7'.repeat(64);let calls=0;
+ const result=await gate.run('review',async reserve=>{await reserve(.1);calls++;return {usage:{costCny:.09},rawReview:{verdict:'approved'}};},{operationKey,model:plusModel});assert.equal(calls,1);
+ const restarted=createDurablePaidGate(storage,{initialExposureNano:1140000000}),reused=await restarted.run('review',()=>assert.fail('Plus review charged twice'),{operationKey,model:plusModel});assert.deepEqual(reused,result);
+ const snapshot=await restarted.snapshot();assert.equal(snapshot.knownNano,90000000);assert.equal(snapshot.unknownNano,0);assert.equal(snapshot.receipts[0].model,plusModel);assert.equal(snapshot.receipts[0].reservationNano,100000000);
+ await assert.rejects(()=>restarted.run('review',()=>assert.fail('model mismatch reused a receipt'),{operationKey,model:flashModel}),/INVALID_PAID_MODEL/);
+ await assert.rejects(()=>restarted.run('review',async reserve=>{await reserve(.1);assert.fail('Plus exceeded the total money ceiling');},{operationKey:'8'.repeat(64),model:plusModel}),/BUDGET_EXHAUSTED/);
+});
+test('durable Plus unknown usage retains its larger risk reservation across restart',async()=>{
+ const storage=new MemoryStorage(),gate=createDurablePaidGate(storage,{initialExposureNano:0});
+ await assert.rejects(()=>gate.run('review',async reserve=>{await reserve(.1);return {usage:null};},{operationKey:'9'.repeat(64),model:plusModel}),/GENERATION_BLOCKED/);
+ const restarted=createDurablePaidGate(storage,{initialExposureNano:0}),snapshot=await restarted.snapshot();assert.equal(snapshot.unknownNano,100000000);assert.equal(snapshot.knownNano,0);assert.equal(snapshot.receipts[0].model,plusModel);
+ await assert.rejects(()=>restarted.run('generate',()=>assert.fail('unknown Plus usage must block new Flash spending'),{operationKey:'a'.repeat(64)}),/GENERATION_BLOCKED/);
+});
+test('durable Plus reservation fits the exact original money ceiling and leaves no extra Flash allowance',async()=>{
+ const storage=new MemoryStorage(),gate=createDurablePaidGate(storage,{initialExposureNano:1150000000});await gate.run('review',async reserve=>{await reserve(.1);return {usage:{costCny:.1}};},{operationKey:'e'.repeat(64),model:plusModel});
+ const snapshot=await gate.snapshot();assert.equal(snapshot.initialExposureNano+snapshot.knownNano+snapshot.unknownNano,1250000000);assert.equal(snapshot.ceilingNano,1250000000);
+ await assert.rejects(()=>gate.run('generate',async reserve=>{await reserve(.01);assert.fail('money ceiling was widened');},{operationKey:'f'.repeat(64)}),/BUDGET_EXHAUSTED/);
+});
+test('durable model and reservation mismatches cannot invoke a provider or widen generation spending',async()=>{
+ for(const [kind,model]of [['generate',plusModel],['review','unapproved-model']]){
+  const storage=new MemoryStorage(),gate=createDurablePaidGate(storage,{initialExposureNano:0});await assert.rejects(()=>gate.run(kind,()=>assert.fail('invalid model reached the provider'),{operationKey:'b'.repeat(64),model}),/INVALID_PAID_MODEL/);assert.equal(storage.rows.size,0);
+ }
+ for(const [model,amount]of [[flashModel,.1],[plusModel,.01]]){
+  const storage=new MemoryStorage(),gate=createDurablePaidGate(storage,{initialExposureNano:0});await assert.rejects(()=>gate.run('review',async reserve=>{await reserve(amount);assert.fail('incorrect reservation reached network');},{operationKey:'c'.repeat(64),model}),/INVALID_RESERVATION/);assert.equal((await gate.snapshot()).receipts.length,0);
+ }
+});
+test('durable historical Flash receipts without a model remain readable and never become Plus approvals',async()=>{
+ const storage=new MemoryStorage(),gate=createDurablePaidGate(storage,{initialExposureNano:0}),operationKey='d'.repeat(64);await gate.run('review',async reserve=>{await reserve(.01);return {usage:{costCny:.001},rawReview:{verdict:'approved'}};},{operationKey});
+ const key=[...storage.rows.keys()].find(key=>key.startsWith('paid:receipt:')),row=await storage.get(key);row.schema=1;delete row.model;row.resultDigest=await contentDigest({id:row.id,kind:row.kind,operationKey:row.operationKey,reservationNano:row.reservationNano,costNano:row.costNano,result:row.result});await storage.put(key,row);
+ const restarted=createDurablePaidGate(storage,{initialExposureNano:0});assert.equal((await restarted.run('review',()=>assert.fail('legacy Flash result regenerated'),{operationKey})).rawReview.verdict,'approved');
+ await assert.rejects(()=>restarted.run('review',()=>assert.fail('legacy Flash approval reused for Plus'),{operationKey,model:plusModel}),/INVALID_PAID_MODEL/);
+});

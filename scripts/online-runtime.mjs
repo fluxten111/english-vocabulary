@@ -1,6 +1,6 @@
 import {readFile,open,lstat,realpath} from 'node:fs/promises';import {join,relative,isAbsolute} from 'node:path';import {fileURLToPath} from 'node:url';
 import {createLessonStore} from './lesson-store.mjs';import {createPaidGate} from './paid-gate.mjs';import {generateSample,GENERATION_PROMPT_VERSION} from './q3b-qwen.mjs';
-import {reviewGeneratedSample,reviewProtocolVersion} from './qwen-review.mjs';import {createLessonService} from './lesson-service.mjs';import {sealMaterial} from './signed-material.mjs';import {createLessonHandler} from './lesson-http.mjs';
+import {reviewGeneratedSample,reviewProtocolVersion,reviewModelFor,PLUS_REVIEW_MODEL} from './qwen-review.mjs';import {createLessonService} from './lesson-service.mjs';import {sealMaterial} from './signed-material.mjs';import {createLessonHandler} from './lesson-http.mjs';
 import {contentDigest} from '../content.mjs';
 import {runSemanticReview} from './semantic-review.mjs';
 import {ON_DEMAND_AUTHORIZATION} from './q3b-budget.mjs';
@@ -20,15 +20,18 @@ async function signingKeys(directory){
  if(!await crypto.subtle.verify('Ed25519',publicKey,await crypto.subtle.sign('Ed25519',privateKey,probe),probe))throw Error('INVALID_SIGNING_KEY');
  return {privateKey,publicKey:data.publicKey};
 }
-export async function createOnlineRuntime({directory,origin,config,inspect,admissionApproved=false,legacyReconciliation,budgetAuthorization=ON_DEMAND_AUTHORIZATION,policyVersion='independent-ai-A-20261130.2',allowRevision=true,fetcher=fetch}){
+export async function createOnlineRuntime({directory,origin,authorize,config,inspect,admissionApproved=false,legacyReconciliation,receiptReconciliation,budgetAuthorization=ON_DEMAND_AUTHORIZATION,policyVersion='independent-ai-A-20261130.2',allowRevision=true,fetcher=fetch}){
  if(admissionApproved!==true)throw Error('ADMISSION_POLICY_REQUIRED');
  config={...config};const reviewVersion=reviewProtocolVersion(config);
- const keys=await signingKeys(directory),gate=createPaidGate(directory,{legacyReconciliation,budgetAuthorization}),store=createLessonStore(join(directory,'online-lessons.json'));
- const charged=async(kind,input,signal,call)=>gate.run(kind,call,{signal,operationKey:await contentDigest({model:config.model,kind,promptVersion:kind==='generate'?GENERATION_PROMPT_VERSION:reviewVersion,input})});
+ const keys=await signingKeys(directory),gate=createPaidGate(directory,{legacyReconciliation,receiptReconciliation,budgetAuthorization}),store=createLessonStore(join(directory,'online-lessons.json'));
+ const charged=async(kind,input,signal,call)=>{
+  const model=kind==='generate'?config.model:reviewModelFor(input,config);
+  return gate.run(kind,call,{signal,operationKey:await contentDigest({model,kind,promptVersion:kind==='generate'?GENERATION_PROMPT_VERSION:reviewVersion,input}),...(model===PLUS_REVIEW_MODEL?{model}:{})});
+ };
  const service=createLessonService({store,inspect,policyVersion:policyVersion+'|review:'+reviewVersion,generationVersion:GENERATION_PROMPT_VERSION,reviewVersion,
   generate:(input,{signal}={})=>charged('generate',input,signal,reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal})),
   revise:allowRevision===false?undefined:(input,{signal}={})=>charged('generate',input,signal,reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal})),
   review:(input,{signal}={})=>runSemanticReview(input,request=>charged('review',request,signal,reserve=>reviewGeneratedSample(request,{config,approved:true,reserve,fetcher,signal}))) });
- return {publicKey:keys.publicKey,handler:createLessonHandler({origin,service,seal:result=>sealMaterial(result,keys.privateKey,keys.publicKey)})};
+ return {publicKey:keys.publicKey,handler:createLessonHandler({origin,authorize,service,seal:result=>sealMaterial(result,keys.privateKey,keys.publicKey)})};
 }
 

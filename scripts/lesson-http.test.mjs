@@ -3,6 +3,14 @@ test('non-loopback hosting has no public paid route without explicit authenticat
  const h=createLessonHandler({origin:'https://site.example',service:{lookup:()=>assert.fail('unauthenticated provider call')},seal:async()=>{}});
  const r=await h(new Request('https://service.example/api/lookup',{method:'POST',headers:{Origin:'https://site.example'},body:'{}'}));assert.equal(r.status,403);
 });
+test('authenticated HTTPS hosting supports only its exact browser origin and non-billable POST preflight',async()=>{
+ let calls=0,auths=0;const origin='https://site.example',h=createLessonHandler({origin,authorize:async r=>{auths++;return r.headers.get('Authorization')==='Bearer TEST-ONLY';},service:{lookup:async()=>{calls++;return {status:'review_required'};}},seal:async()=>{}});
+ const preflight=await h(new Request('https://service.example/api/lookup',{method:'OPTIONS',headers:{Origin:origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'Content-Type, Authorization'}}));
+ assert.equal(preflight.status,204);assert.equal(preflight.headers.get('Access-Control-Allow-Origin'),origin);assert.match(preflight.headers.get('Access-Control-Allow-Headers'),/Authorization/);assert.deepEqual([calls,auths],[0,0]);
+ const req=token=>new Request('https://service.example/api/lookup',{method:'POST',headers:{Origin:origin,...(token?{Authorization:token}:{})},body:JSON.stringify({word:'ice',wordId:'w',requestId:'r'})});
+ assert.equal((await h(req())).status,403);const response=await h(req('Bearer TEST-ONLY'));assert.equal(response.status,200);assert.equal(response.headers.get('Access-Control-Allow-Origin'),origin);assert.equal(calls,1);
+ const foreign=await h(new Request('https://service.example/api/lookup',{method:'OPTIONS',headers:{Origin:'https://other.example','Access-Control-Request-Method':'POST'}}));assert.equal(foreign.status,403);assert.equal(foreign.headers.get('Access-Control-Allow-Origin'),null);assert.equal(calls,1);
+});
 const origin='http://127.0.0.1:8804';
 test('live HTTP entry rejects foreign origins and malformed requests before any preparation',async()=>{
  let calls=0;const h=createLessonHandler({origin,service:{lookup:async()=>{calls++;return {status:'review_required'};}},seal:async()=>{}});

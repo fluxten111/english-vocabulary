@@ -1,5 +1,138 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createHash} from 'node:crypto';import {createPaidGate} from './paid-gate.mjs';
+import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,rm,readFile,writeFile,mkdir,rename} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createHash} from 'node:crypto';import {createPaidGate} from './paid-gate.mjs';
+import * as budget from './q3b-budget.mjs';
+import {contentDigest} from '../content.mjs';
+const plusModel='qwen3.7-plus-2026-05-26';
+test('Plus review settles against its own tenth-yuan reservation and reuses only the bound model',()=>fixture(async d=>{
+ const options={budgetAuthorization:budget.ON_DEMAND_AUTHORIZATION};let calls=0;
+ await createPaidGate(d,options).run('generate',async reserve=>{calls++;await reserve(.01);return {usage:{costCny:.001}};},{operationKey:'0'.repeat(64)});
+ const oldBudget=JSON.parse(await readFile(join(d,'budget.json'))).reservations[0],oldReceipt=JSON.parse(await readFile(join(d,'online-paygate.json'))).attempts[0];
+ const call=async reserve=>{calls++;await reserve(.1);assert.equal((await budget.readSampleBudget(d)).unknownCny,.1);return {text:'Plus checked',usage:{costCny:.032000001}};};
+ const result=await createPaidGate(d,options).run('review',call,{operationKey:'1'.repeat(64),model:plusModel});assert.equal(result.text,'Plus checked');
+ const ledger=JSON.parse(await readFile(join(d,'budget.json'))),state=JSON.parse(await readFile(join(d,'online-paygate.json'))),view=await budget.readSampleBudget(d);
+ assert.deepEqual(ledger.reservations[0],oldBudget);assert.deepEqual(state.attempts[0],oldReceipt);assert.equal(ledger.reservedCny,.11);assert.equal(ledger.reservations[1].amountCny,.1);assert.equal(ledger.reservations[1].model,plusModel);assert.equal(state.attempts[1].model,plusModel);
+ assert.equal(view.knownCny,.033000001);assert.equal(view.unknownCny,0);assert.equal(view.accountedCny,.033000001);
+ await createPaidGate(d,options).run('review',call,{operationKey:'1'.repeat(64),model:plusModel});assert.equal(calls,2);
+ await assert.rejects(()=>createPaidGate(d,options).run('review',call,{operationKey:'1'.repeat(64)}),/GENERATION_BLOCKED/);assert.equal(calls,2);
+}));
+for(const costCny of [null,.100000001])test('unknown or oversized Plus usage retains the full tenth-yuan risk: '+costCny,()=>fixture(async d=>{
+ let calls=0;const options={budgetAuthorization:budget.ON_DEMAND_AUTHORIZATION};
+ await assert.rejects(()=>createPaidGate(d,options).run('review',async reserve=>{calls++;await reserve(.1);return {usage:costCny===null?null:{costCny}};},{operationKey:'2'.repeat(64),model:plusModel}),/GENERATION_BLOCKED/);
+ assert.equal(calls,1);assert.equal((await budget.readSampleBudget(d)).unknownCny,.1);
+ await assert.rejects(()=>createPaidGate(d,options).run('review',()=>{calls++;},{operationKey:'3'.repeat(64),model:plusModel}),/GENERATION_BLOCKED/);assert.equal(calls,1);
+}));
+for(const mutation of ['attempt model','reservation model','reservation amount'])test('Plus binding rejects '+mutation+' tampering before any paid call',()=>fixture(async d=>{
+ let calls=0;const options={budgetAuthorization:budget.ON_DEMAND_AUTHORIZATION},call=async reserve=>{calls++;await reserve(.1);return {usage:{costCny:.02}};},operationKey='4'.repeat(64);
+ await createPaidGate(d,options).run('review',call,{operationKey,model:plusModel});
+ const p=join(d,'online-paygate.json'),b=join(d,'budget.json'),state=JSON.parse(await readFile(p)),ledger=JSON.parse(await readFile(b));
+ if(mutation==='attempt model')delete state.attempts[0].model;
+ if(mutation==='reservation model')delete ledger.reservations[0].model;
+ if(mutation==='reservation amount'){ledger.reservations[0].amountCny=.01;ledger.reservedCny=.01;}
+ await writeFile(p,JSON.stringify(state));await writeFile(b,JSON.stringify(ledger));
+ await assert.rejects(()=>createPaidGate(d,options).run('review',call,{operationKey,model:plusModel}),/GENERATION_BLOCKED/);assert.equal(calls,1);
+}));
 async function fixture(fn){const d=await mkdtemp(join(tmpdir(),'paid-gate-'));try{await fn(d);}finally{await rm(d,{recursive:true,force:true});}}
+test('last paid result, cache hit and restart expose current integer-nano costs without rewriting budget',()=>fixture(async d=>{
+ const options={budgetAuthorization:budget.ON_DEMAND_AUTHORIZATION},key='1'.repeat(64);let calls=0;
+ const pending=[];const call=async reserve=>{calls++;await reserve(.01);pending.push((await budget.readSampleBudget(d)).accountedCny);return {usage:{costCny:.000000001}};};
+ await createPaidGate(d,options).run('generate',call,{operationKey:key});
+ const original=await readFile(join(d,'budget.json'),'utf8'),view=await budget.readSampleBudget(d);
+ assert.equal(view.knownCny,.000000001);assert.equal(view.unknownCny,0);assert.equal(view.accountedCny,.000000001);
+ assert.equal(JSON.parse(original).accountedCny,undefined);
+ await createPaidGate(d,options).run('generate',call,{operationKey:key});assert.equal(calls,1);
+ assert.equal((await budget.readSampleBudget(d)).accountedCny,.000000001);assert.equal(await readFile(join(d,'budget.json'),'utf8'),original);
+ await createPaidGate(d,options).run('review',call,{operationKey:'2'.repeat(64)});
+ assert.equal((await budget.readSampleBudget(d)).accountedCny,.000000002);assert.deepEqual(pending,[.01,.010000001]);
+ await assert.rejects(()=>readFile(join(d,'online-paygate-recovery.json')),e=>e.code==='ENOENT');
+}));
+for(const corruption of ['changed id','duplicate id','copied receipt changed id','changed reservation kind','changed reservation operation','orphan receipt'])test('settlement identity damage blocks reuse and further charging: '+corruption,()=>fixture(async d=>{
+ let calls=0;const key='3'.repeat(64),call=async reserve=>{calls++;await reserve(.01);return {usage:{costCny:.001}};};
+ await createPaidGate(d,{budgetAuthorization:budget.ON_DEMAND_AUTHORIZATION}).run('generate',call,{operationKey:key});
+ const p=join(d,'online-paygate.json'),b=join(d,'budget.json'),state=JSON.parse(await readFile(p)),ledger=JSON.parse(await readFile(b));
+ if(corruption==='changed id')state.attempts[0].id='different';
+ if(corruption==='duplicate id')state.attempts.push(structuredClone(state.attempts[0]));
+ if(corruption==='copied receipt changed id'){state.attempts.push({...state.attempts[0],id:'copied'});ledger.reservations.push({caseId:'copied',amountCny:.01});ledger.reservedCny=.02;}
+ if(corruption==='changed reservation kind')ledger.reservations[0].kind='review';
+ if(corruption==='changed reservation operation')ledger.reservations[0].operationKey='4'.repeat(64);
+ if(corruption==='orphan receipt'){ledger.reservations=[];ledger.reservedCny=0;}
+ await writeFile(p,JSON.stringify(state));await writeFile(b,JSON.stringify(ledger));
+ await assert.rejects(()=>createPaidGate(d,{budgetAuthorization:budget.ON_DEMAND_AUTHORIZATION}).run('generate',call,{operationKey:key}),/GENERATION_BLOCKED/);assert.equal(calls,1);
+ assert.equal(JSON.parse(await readFile(b)).reservations.length,ledger.reservations.length);
+}));
+for(const damage of ['missing','stale'])test('completed paid history cannot initialize or reuse a '+damage+' shared ledger',()=>fixture(async d=>{
+ let calls=0;const key='5'.repeat(64),call=async reserve=>{calls++;await reserve(.01);return {usage:{costCny:.001}};};
+ await createPaidGate(d).run('generate',call,{operationKey:key});
+ const p=join(d,'budget.json');if(damage==='missing')await rm(p);else{const b=JSON.parse(await readFile(p));b.reservations=[];b.reservedCny=0;await writeFile(p,JSON.stringify(b));}
+ await assert.rejects(()=>createPaidGate(d).run('generate',call,{operationKey:key}),/GENERATION_BLOCKED/);assert.equal(calls,1);
+ if(damage==='missing')await assert.rejects(()=>readFile(p),e=>e.code==='ENOENT');else assert.equal(JSON.parse(await readFile(p)).reservations.length,0);
+}));
+test('old sample completion cannot recreate a missing shared budget',()=>fixture(async d=>{
+ await writeFile(join(d,'run-state.json'),JSON.stringify({schema:1,task:'v012-20261130',status:'complete',results:Array.from({length:5},(_,i)=>({caseId:'W0'+i,status:'review_required',usage:{costCny:.001}}))}));
+ let calls=0;await assert.rejects(()=>createPaidGate(d).run('generate',()=>{calls++;throw Error('unexpected call');}),/GENERATION_BLOCKED/);assert.equal(calls,0);
+ await assert.rejects(()=>readFile(join(d,'budget.json')),e=>e.code==='ENOENT');
+}));
+test('even a consistently rebound second receipt cannot settle the same operation twice',()=>fixture(async d=>{
+ const key='8'.repeat(64);let calls=0;const call=async reserve=>{calls++;await reserve(.01);return {usage:{costCny:.001}};};
+ await createPaidGate(d).run('generate',call,{operationKey:key});
+ const p=join(d,'online-paygate.json'),b=join(d,'budget.json'),state=JSON.parse(await readFile(p)),ledger=JSON.parse(await readFile(b));
+ const reservation={...ledger.reservations[0],caseId:'another-id'},row={...state.attempts[0],id:'another-id',reservationDigest:await contentDigest(reservation)};
+ row.resultDigest=await contentDigest({id:row.id,operationKey:row.operationKey,kind:row.kind,reservationDigest:row.reservationDigest,result:row.result});
+ ledger.reservations.push(reservation);ledger.reservedCny=.02;state.attempts.push(row);await writeFile(p,JSON.stringify(state));await writeFile(b,JSON.stringify(ledger));
+ await assert.rejects(()=>createPaidGate(d).run('generate',call,{operationKey:key}),/GENERATION_BLOCKED/);assert.equal(calls,1);
+}));
+test('a reserved orphan attempt cannot start again after its ledger disappears',()=>fixture(async d=>{
+ await writeFile(join(d,'online-paygate.json'),JSON.stringify({schema:1,status:'idle',attempts:[{id:'orphan',kind:'generate',operationKey:'9'.repeat(64),receiptVersion:2,status:'cancelled',costCny:0,reservationDigest:'a'.repeat(64)}]}));
+ let calls=0;await assert.rejects(()=>createPaidGate(d).run('generate',()=>{calls++;}),/GENERATION_BLOCKED/);assert.equal(calls,0);
+ await assert.rejects(()=>readFile(join(d,'budget.json')),e=>e.code==='ENOENT');
+}));
+test('only unreserved cancellation history permits a genuinely fresh first reservation',()=>fixture(async d=>{
+ await writeFile(join(d,'online-paygate.json'),JSON.stringify({schema:1,status:'idle',attempts:[{id:'cancelled',kind:'generate',status:'cancelled',costCny:0}]}));
+ await createPaidGate(d).run('generate',async reserve=>{await reserve(.01);return {usage:{costCny:.001}};});
+ assert.equal(JSON.parse(await readFile(join(d,'budget.json'))).reservations.length,1);assert.equal((await budget.readSampleBudget(d)).accountedCny,.001);
+}));
+for(const [label,kind,amount,cost,model]of [['Flash','generate',.01,.002,undefined],['Plus','review',.1,.032,plusModel]])test('a completed '+label+' charge survives primary receipt rename failure, restart and replay without another call',()=>fixture(async d=>{
+ let calls=0;const path=join(d,'online-paygate.json'),key='6'.repeat(64),options={budgetAuthorization:budget.ON_DEMAND_AUTHORIZATION};
+ const call=async reserve=>{calls++;await reserve(amount);await rename(path,path+'.preserved');await mkdir(path);return {text:'paid result',usage:{costCny:cost}};};
+ await assert.rejects(()=>createPaidGate(d,options).run(kind,call,{operationKey:key,model}));
+ const recovery=JSON.parse(await readFile(join(d,'online-paygate-recovery.json')));assert.equal(recovery.state.attempts.at(-1).status,'complete');assert.equal(recovery.state.attempts.at(-1).result.text,'paid result');
+ await rm(path,{recursive:true});await rename(path+'.preserved',path);
+ assert.equal((await budget.readSampleBudget(d)).accountedCny,cost);
+ assert.equal((await createPaidGate(d,options).run(kind,call,{operationKey:key,model})).text,'paid result');assert.equal(calls,1);
+ assert.equal(JSON.parse(await readFile(path)).status,'idle');await assert.rejects(()=>readFile(join(d,'online-paygate-recovery.json')),e=>e.code==='ENOENT');
+ await createPaidGate(d,options).run('review',async reserve=>{await reserve(.01);return {usage:{costCny:.003}};},{operationKey:'7'.repeat(64)});
+ assert.equal((await budget.readSampleBudget(d)).accountedCny,label==='Plus'?.035:.005);assert.equal(JSON.parse(await readFile(join(d,'budget.json'))).reservations.length,2);
+}));
+test('a fully written primary consumes an identical leftover recovery before the next paid call',()=>fixture(async d=>{
+ const key='b'.repeat(64);let calls=0;const call=async reserve=>{calls++;await reserve(.01);return {usage:{costCny:.001}};};
+ await createPaidGate(d).run('generate',call,{operationKey:key});
+ const state=JSON.parse(await readFile(join(d,'online-paygate.json'))),running=structuredClone(state);running.status='running';const row=running.attempts.at(-1);row.status='running';row.costCny=null;delete row.result;delete row.resultDigest;delete row.reservationDigest;
+ await writeFile(join(d,'online-paygate-recovery.json'),JSON.stringify({schema:1,previousDigest:await contentDigest(running),state}));
+ await createPaidGate(d).run('review',call,{operationKey:'c'.repeat(64)});assert.equal(calls,2);
+ assert.equal((await budget.readSampleBudget(d)).accountedCny,.002);await assert.rejects(()=>readFile(join(d,'online-paygate-recovery.json')),e=>e.code==='ENOENT');
+}));
+test('a recoverable paid result is retained when a temporarily missing budget blocks validation',()=>fixture(async d=>{
+ let calls=0;const operationKey='f'.repeat(64),call=async reserve=>{calls++;await reserve(.01);return {usage:{costCny:.001}};};
+ await createPaidGate(d).run('generate',call,{operationKey});
+ const p=join(d,'online-paygate.json'),b=join(d,'budget.json'),original=await readFile(p,'utf8'),ledger=await readFile(b,'utf8');
+ await writeFile(join(d,'online-paygate-recovery.json'),JSON.stringify({schema:1,previousDigest:'0'.repeat(64),state:JSON.parse(original)}));
+ await rm(b);await assert.rejects(()=>createPaidGate(d).run('generate',call,{operationKey}),/GENERATION_BLOCKED/);
+ assert.equal(await readFile(p,'utf8'),original);assert.equal(calls,1);
+ await writeFile(b,ledger);await createPaidGate(d).run('generate',call,{operationKey});assert.equal(calls,1);
+ assert.equal((await budget.readSampleBudget(d)).accountedCny,.001);await assert.rejects(()=>readFile(join(d,'online-paygate-recovery.json')),e=>e.code==='ENOENT');
+}));
+test('a recovery cannot change an earlier paid row even with a matching current primary digest',()=>fixture(async d=>{
+ const key='d'.repeat(64);let calls=0;const p=join(d,'online-paygate.json');
+ const call=async reserve=>{calls++;await reserve(.01);return {usage:{costCny:.001}};};
+ await createPaidGate(d).run('generate',call,{operationKey:key});
+ const state=JSON.parse(await readFile(p)),snapshot=structuredClone(state);snapshot.attempts[0].at='changed';
+ await writeFile(join(d,'online-paygate-recovery.json'),JSON.stringify({schema:1,previousDigest:await contentDigest(state),state:snapshot}));
+ await assert.rejects(()=>createPaidGate(d).run('generate',call,{operationKey:key}),/GENERATION_BLOCKED/);assert.equal(calls,1);
+ assert.equal(JSON.parse(await readFile(join(d,'budget.json'))).reservations.length,1);
+}));
+test('paid JSON persistence hashes the exact serialized result for successful replay',()=>fixture(async d=>{
+ let calls=0;const operationKey='e'.repeat(64),call=async reserve=>{calls++;await reserve(.01);return {omitted:undefined,date:new Date('2026-12-03T00:00:00Z'),usage:{costCny:.001}};};
+ const first=await createPaidGate(d).run('generate',call,{operationKey}),replayed=await createPaidGate(d).run('generate',call,{operationKey});
+ assert.deepEqual(replayed,first);assert.equal(replayed.date,'2026-12-03T00:00:00.000Z');assert.equal(Object.hasOwn(replayed,'omitted'),false);assert.equal(calls,1);assert.equal((await budget.readSampleBudget(d)).accountedCny,.001);
+}));
 test('online gate forwards only explicit extra-twenty authorization without resetting sixty previous reservations',()=>fixture(async d=>{
  const reservations=Array.from({length:60},(_,i)=>({caseId:'old-'+i,amountCny:0.01}));
  await writeFile(join(d,'budget.json'),JSON.stringify({schema:1,task:'v012-20261130',ceilingCny:1,reservedCny:0.6,reservations,authorization:{maxRequests:60,approvalId:'user-20261130-v012-60'}}));

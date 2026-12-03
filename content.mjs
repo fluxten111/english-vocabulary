@@ -9,6 +9,7 @@ const cancelled = () => fail('CANCELLED','本轮准备已停止。');
 const messages = {
   UNCONFIGURED:'在线内容准备尚未启用，目前没有任务在后台运行。词表和进度已保留。',
   PERMISSION_REQUIRED:'词典自动查询和内容保存的使用范围尚未确认，当前未发送查询。',
+  ACCESS_REQUIRED:'请先在“备份与设置”填写生成服务访问码，再回到词表点击生成。现有内容和学习记录不受影响。',
   DEADLINE:'本轮准备已达到 150 秒上限，已结束等待。已成功的内容保留。',
   REQUEST_TIMEOUT:'词典响应超时，请稍后重试。',
   LOOKUP_FAILED:'词典查询失败，请检查网络后重试。',
@@ -79,7 +80,7 @@ export async function validatePreparedResponse(word, response, requestId, review
   await checkReviewedContent(word,response.content,reviews,serviceKeys);
   return response;
 }
-export function createDictionaryClient(config, {fetcher = fetch, reviews = [], lessons = {}} = {}) {
+export function createDictionaryClient(config, {fetcher = fetch, reviews = [], lessons = {}, getAccessToken=()=>''} = {}) {
   function remotePreflight() {
     if (!config.apiBase) throw fail('UNCONFIGURED',messages.UNCONFIGURED);
     if (!config.automaticQueriesApproved || !config.contentRetentionApproved)
@@ -103,13 +104,15 @@ export function createDictionaryClient(config, {fetcher = fetch, reviews = [], l
     if(Object.keys(lessons).length && (!config.apiBase || !config.automaticQueriesApproved || !config.contentRetentionApproved))
       return {schema:1,requestId,wordId:word.id,normalizedForm:word.normalized,provider:'merriam-webster/learners',status:'review_required'};
     const endpoint=remotePreflight();
+    let authorization={};
+    if(config.generationRequiresAccessCode){const token=getAccessToken();if(typeof token!=='string'||!/^[A-Za-z0-9_-]{43,128}$/.test(token))throw fail('ACCESS_REQUIRED',messages.ACCESS_REQUIRED);authorization={Authorization:'Bearer '+token};}
     const response = await fetcher(endpoint.href.replace(/\/$/,'')+'/lookup',{
-      method:'POST',headers:{'Content-Type':'application/json'},
+      method:'POST',headers:{'Content-Type':'application/json',...authorization},
       body:JSON.stringify({requestId,wordId:word.id,word:word.surface}),signal
     });
     if (!response.ok) {
       let code = response.status === 429 ? 'QUOTA' : 'LOOKUP_FAILED';
-      try { const body = await response.json(); if (messages[body.code]) code = body.code; } catch {}
+      try { const body = await response.json(); if (body.code==='ACCESS_DENIED')code='ACCESS_REQUIRED';else if (messages[body.code]) code = body.code; } catch {}
       throw fail(code,messages[code]);
     }
     const text = await response.text();
@@ -187,7 +190,7 @@ export function createPreparer({getBatch,getWords,usable,lookup,commit,publish,r
         const retryable=['REQUEST_TIMEOUT','LOOKUP_FAILED'].includes(error.code || 'LOOKUP_FAILED');
         if(retryable && attempt===0 && now()<job.deadlineAt)continue;
         job.items.set(word.id,{status:'failed',code:error.code || 'LOOKUP_FAILED'});emit(job);
-        if(['UNCONFIGURED','PERMISSION_REQUIRED','QUOTA'].includes(error.code))throw error;
+        if(['UNCONFIGURED','PERMISSION_REQUIRED','ACCESS_REQUIRED','QUOTA'].includes(error.code))throw error;
         return;
       } finally {clearTimer(timer);job.controller.signal.removeEventListener('abort',parentAbort);}
     }

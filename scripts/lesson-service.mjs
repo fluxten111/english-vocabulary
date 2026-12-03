@@ -8,16 +8,45 @@ import {compileReviewedMaterial} from './lesson-material.mjs';
 export function createLessonService({inspect,generate,review,revise,store,policyVersion,generationVersion,reviewVersion='20261201.1'}){
  if(![inspect,generate,review].every(x=>typeof x==='function')||!store||typeof policyVersion!=='string'||!policyVersion.trim())throw Error('ADMISSION_POLICY_REQUIRED');
  const pending=new Map();let queue=Promise.resolve();
+ const matches=(candidate,word)=>candidate&&(norm(candidate.headword||'')===word||candidate.matchedForm===word)&&candidate.definition&&candidate.partOfSpeech;
+ const identityFor=async(word,candidate)=>({word,senseId:candidate.senseId,accent:'US',difficulty:'basic',version:'admission-20261130.1-'+await contentDigest({candidate,policyVersion})});
+ async function readyFromCache(word){
+  // Ready rows carry their original dictionary evidence and admission policy.
+  // The store validates all row digests before exposing this local index. Old
+  // rows can also be resolved using a retained draft's original candidate.
+  const rows=Object.values((await store.exportBackup()).entries);
+  const ready=rows.filter(row=>row.identity.word===word&&row.identity.accent==='US'&&row.identity.difficulty==='basic'&&row.value.status==='ready');
+  for(const row of ready){
+   let candidates=[];
+   if(row.value.admission?.policyVersion===policyVersion)candidates=[row.value.admission.candidate];
+   else if(!row.value.admission)candidates=rows.filter(x=>x.identity.word===word&&x.value.candidate).map(x=>x.value.candidate);
+   for(const candidate of candidates){
+    if(!matches(candidate,word))throw Error('INVALID_CACHE');
+    const identity=await identityFor(word,candidate);
+    if(!Object.keys(identity).every(key=>identity[key]===row.identity[key])){
+     if(row.value.admission?.policyVersion===policyVersion)throw Error('INVALID_CACHE');
+     continue;
+    }
+    const content=row.value.content;
+    if(content?.entryId!==candidate.entryId||content.senseId!==candidate.senseId||content.partOfSpeech!==candidate.partOfSpeech||
+      !candidate.pronunciations?.some(p=>p.accent==='US'&&p.ipa===content.ipa&&p.audioId===content.audio?.id&&p.url===content.audio?.url&&p.url===audioUrl(p.audioId)))throw Error('INVALID_CACHE');
+    await checkReviewedContent({normalized:word},content,[row.value.record]);
+    return structuredClone(row.value);
+   }
+  }
+  return null;
+ }
  async function prepare(word,signal){
   const live=()=>{if(signal?.aborted)throw Error('CANCELLED');};live();
+  const cached=await readyFromCache(word);live();if(cached)return cached;
   const raw=await inspect(word);
   live();
-  const candidates=(raw?.candidates||[]).filter(c=>(norm(c.headword||'')===word||c.matchedForm===word)&&c.definition&&c.partOfSpeech);
+  const candidates=(raw?.candidates||[]).filter(c=>matches(c,word));
   if(!candidates.length)return {status:'not_found',reason:'词典未找到匹配词条，请检查拼写。'};
   const candidate=candidates.find(c=>c.pronunciations?.some(p=>p.accent==='US'&&p.ipa&&p.audioId&&p.url===audioUrl(p.audioId)));
   if(!candidate)return {status:'review_required',reason:'已找到词义，但还没有这个词义对应的可靠原音。'};
   const fingerprint=await contentDigest({candidate,policyVersion});
-  const identity={word,senseId:candidate.senseId,accent:'US',difficulty:'basic',version:'admission-20261130.1-'+fingerprint};
+  const identity=await identityFor(word,candidate);
   const existing=await store.get(identity);
   if(existing?.value.status==='ready'){
    await checkReviewedContent({normalized:word},existing.value.content,[existing.value.record]);
@@ -63,15 +92,34 @@ export function createLessonService({inspect,generate,review,revise,store,policy
    const pronunciation=candidate.pronunciations.find(p=>p.accent==='US'&&p.ipa&&p.url===audioUrl(p.audioId));
    const compiled=await compileReviewedMaterial(word,candidate,generated,{...decision,audioId:pronunciation.audioId});
    if(decision.method==='ai')compiled.record.method='ai';
-   return {status:'ready',...compiled,reviewEvidence:decision};
+   return {status:'ready',...compiled,reviewEvidence:decision,admission:{policyVersion,candidate:structuredClone(candidate)}};
   });
   if(row.value.status==='ready')await checkReviewedContent({normalized:word},row.value.content,[row.value.record]);
   return structuredClone(row.value);
  }
  function lookup(input,{signal}={}){
   if(typeof input!=='string'||input.length>100||!/^[a-zA-Z]+(?:[ '\-’][a-zA-Z]+)*$/.test(norm(input)))return Promise.reject(Error('INVALID_WORD'));
-  const word=norm(input);if(pending.has(word))return pending.get(word);
-  const job=queue.then(()=>prepare(word,signal)).finally(()=>pending.delete(word));queue=job.catch(()=>{});pending.set(word,job);return job;
+  if(signal?.aborted)return Promise.reject(Error('CANCELLED'));
+  const word=norm(input);let job=pending.get(word);
+  if(!job||job.controller.signal.aborted){
+   job={controller:new AbortController(),subscribers:new Set(),done:false};
+   job.promise=queue.then(()=>prepare(word,job.controller.signal)).finally(()=>{job.done=true;if(pending.get(word)===job)pending.delete(word);});
+   queue=job.promise.catch(()=>{});pending.set(word,job);
+  }
+  return new Promise((resolve,reject)=>{
+   const subscriber={};job.subscribers.add(subscriber);
+   const detach=()=>{signal?.removeEventListener('abort',cancel);job.subscribers.delete(subscriber);if(!job.done&&!job.subscribers.size)job.controller.abort();};
+   const cancel=()=>{
+    detach();
+    // The final subscriber releases ownership only after an already-sent
+    // response is saved. Other subscribers can leave independently at once.
+    if(job.controller.signal.aborted)job.promise.then(()=>reject(Error('CANCELLED')),()=>reject(Error('CANCELLED')));
+    else reject(Error('CANCELLED'));
+   };
+   signal?.addEventListener('abort',cancel,{once:true});
+   job.promise.then(value=>{detach();resolve(structuredClone(value));},error=>{detach();reject(error);});
+   if(signal?.aborted)cancel();
+  });
  }
  return {lookup};
 }
