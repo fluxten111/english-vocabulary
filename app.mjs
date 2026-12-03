@@ -69,14 +69,21 @@ async function auditStoredContent(){
       }
     }catch{checkedContent.delete(word.id);}
   }
+  // Startup may restore local reviewed lessons, never start a paid task for
+  // unknown words that happen to share the same saved list.
+  for(const word of db.words.filter(w=>!w.content&&Object.hasOwn(reviewedLessons,w.normalized))){
+    const local=reviewedLessons[word.normalized];
+    try{await checkReviewedContent(word,local,reviewedContent);}catch{continue;}
+    const current=db.words.find(w=>w.id===word.id);
+    if(!current||current.normalized!==word.normalized||current.content)continue;
+    const saved=update(next=>{const target=next.words.find(w=>w.id===word.id);
+      if(!target||target.normalized!==word.normalized||target.content)throw Error('词条已改变，未覆盖内容。');
+      target.content=structuredClone(local);
+    },{background:true});
+    if(saved)checkedContent.set(word.id,canonical(local));
+  }
   applyContentUpgrades();
   paintPreparation();
-  // Old failed preparation is not evidence that newly checked content is unavailable.
-  // Prepare known lessons in batch order, preserving IDs, positions and history.
-  for(const batch of db.batches){
-    if(batch.wordIds.some(id=>{const word=db.words.find(w=>w.id===id);return word&&!word.content&&Object.hasOwn(reviewedLessons,word.normalized);}))
-      await preparer.run(batch.id,{retry:true});
-  }
 }
 const dictionaryLookup=createDictionaryClient(contentConfig,{reviews:reviewedContent,lessons:reviewedLessons});
 const preparer=createPreparer({

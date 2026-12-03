@@ -1,3 +1,11 @@
+## Latest on-demand execution rules — 2026-12-03
+
+User explicitly removed API request-count and PR repair-round limits. R1/R2/R3 each require an independent whole-repository audit; R4 onward reviews the changed code and impact, while CI stays full. Preserve billing records and unknown liabilities; settle only digest-bound completed receipts by actual usage, retaining the already approved monetary ceiling and per-call protection. No new model, images, DeepSeek budget reuse or merge authority is implied. Earlier numeric count limits and two-full-audit notes below are historical and superseded.
+
+## 2026-12-03 on-demand dictionary coverage follow-up
+
+PR7 is merged at2848730e4 and the original website is deployed. The follow-up must handle dictionary-covered input on demand, without a predefined sample whitelist or pregenerating the dictionary. Repair the real website-to-generation-service path as well as content accuracy. Opening/refreshing a saved mixed list must only restore local reviewed lessons; it must not launch paid generation for its unknown words. Explicit generation still prepares missing input while preserving IDs/history. Production backend/platform storage, authentication/CORS, signing keys and timing remain required integration work, not proof supplied by this local startup guard. Existing paid limit125/1.25 is exhausted; no extension has been received. New PR integration/quality verification remains pending.
+
 ## 2026-12-03 semantic-review continuation
 
 User authorizes fixing mistranslated teaching material being approved and correct material being rejected. Keep the existing model, accepted UI/audio timing, learning phases, data and APIs. Split independent meaning/usage and Chinese-translation review requests; both must pass. Review objections must quote an existing original field, and disagreement with an exact selected dictionary example requires at most one separate evidence recheck rather than forced approval or automatic rewriting. Uncertain/unbound review evidence must not authorize a generation correction. Preserve old drafts/decisions; bind focused mode and input digest to each paid receipt, and bind the new review protocol to admission identity so older single-pass ready content cannot skip it.

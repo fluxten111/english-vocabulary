@@ -3,6 +3,7 @@ import {createLessonStore} from './lesson-store.mjs';import {createPaidGate} fro
 import {reviewGeneratedSample,reviewProtocolVersion} from './qwen-review.mjs';import {createLessonService} from './lesson-service.mjs';import {sealMaterial} from './signed-material.mjs';import {createLessonHandler} from './lesson-http.mjs';
 import {contentDigest} from '../content.mjs';
 import {runSemanticReview} from './semantic-review.mjs';
+import {ON_DEMAND_AUTHORIZATION} from './q3b-budget.mjs';
 async function signingKeys(directory){
  const dir=await realpath(directory),root=await realpath(fileURLToPath(new URL('../',import.meta.url))),r=relative(root,dir);
  if(r!=='..'&&!r.startsWith('../')&&!isAbsolute(r))throw Error('PRIVATE_CACHE_REQUIRED');
@@ -19,7 +20,7 @@ async function signingKeys(directory){
  if(!await crypto.subtle.verify('Ed25519',publicKey,await crypto.subtle.sign('Ed25519',privateKey,probe),probe))throw Error('INVALID_SIGNING_KEY');
  return {privateKey,publicKey:data.publicKey};
 }
-export async function createOnlineRuntime({directory,origin,config,inspect,admissionApproved=false,legacyReconciliation,budgetAuthorization,policyVersion='independent-ai-A-20261130.2',allowRevision=true,fetcher=fetch}){
+export async function createOnlineRuntime({directory,origin,config,inspect,admissionApproved=false,legacyReconciliation,budgetAuthorization=ON_DEMAND_AUTHORIZATION,policyVersion='independent-ai-A-20261130.2',allowRevision=true,fetcher=fetch}){
  if(admissionApproved!==true)throw Error('ADMISSION_POLICY_REQUIRED');
  config={...config};const reviewVersion=reviewProtocolVersion(config);
  const keys=await signingKeys(directory),gate=createPaidGate(directory,{legacyReconciliation,budgetAuthorization}),store=createLessonStore(join(directory,'online-lessons.json'));
