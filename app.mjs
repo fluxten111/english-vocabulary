@@ -493,7 +493,7 @@ function renderStudy(){
   }
   if(s.phase==='teach'&&!document.hidden&&!sameAttempt(teachingAutoplayOwner,currentPosition())){
     teachingAutoplayOwner={...currentPosition()};
-    void playback.play(c.audio.url,teachingAutoplayOwner);
+    playback.schedule(c.audio.url,teachingAutoplayOwner,1000);
   }
   const meaningImage=$('#meaningImage');if(meaningImage){const owner=currentPosition();meaningImage.onerror=()=>{if(sameAttempt(currentPosition(),owner)){meaningImage.hidden=true;meaningImage.closest?.('.meaning-context')?.classList.add('no-image');meaningImage.closest?.('.meaning-figure')?.insertAdjacentHTML('afterend','<p class="lesson-help">图片暂不可用，可根据下方情境继续。</p>');meaningImage.onerror=null;}};}
 }

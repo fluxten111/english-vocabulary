@@ -11,7 +11,7 @@ import {createPlayback} from './media.mjs';
 import {reviewedLessons as catalogLessons} from './review-catalog.mjs';
 const actualInputCheck=createInputChecker({fetcher:async()=>new Response(fs.readFileSync(new URL('./assets/spelling-en-us.txt',import.meta.url),'utf8'))});
 const settle=async()=>{for(let i=0;i<15;i++)await new Promise(setImmediate)};
-async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=false,capturePendingAudit=false,lookup,mediaDevices,mediaRecorder,auditDelayMs=0,feedbackService=null,inputChecker=null,audioPlay=null,hidden=false}={}){
+async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=false,capturePendingAudit=false,lookup,mediaDevices,mediaRecorder,auditDelayMs=0,feedbackService=null,inputChecker=null,audioPlay=null,hidden=false,autoFlushPlayback=true}={}){
   const db=core.fresh();core.createBatch(db,`${lessonForm||'worda'},wordb`,'TEST ONLY');const reviews=[];
   const contents=[];
   for(const [i,w]of db.words.entries()){
@@ -45,7 +45,7 @@ async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=fa
     createRecorder:options=>createRecorder({...options,getStream:()=>ctx.navigator.mediaDevices.getUserMedia({audio:true}),createMediaRecorder:stream=>new ctx.MediaRecorder(stream),makeUrl:()=>'blob:test-only',revokeUrl:()=>{},createAudio:url=>{const a={url,pause(){},play:()=>Promise.resolve()};ownAudios.push(a);return a;}}),
     MediaRecorder:mediaRecorder||class{constructor(stream){this.stream=stream;this.state='inactive'}start(){this.state='recording'}stop(){this.state='inactive'}},
     reviewedContent:reviews,reviewedLessons:{},contentConfig:{apiBase:'https://test.invalid',automaticQueriesApproved:true,contentRetentionApproved:true},
-    createPlayback:options=>createPlayback({...options,setTimer:fn=>{mediaTimers.set(++mediaTimer,fn);return mediaTimer},clearTimer:id=>mediaTimers.delete(id),createAudio:url=>{const a={url,paused:false,play(){if(audioPlay)return audioPlay(this,audios.indexOf(this));this.paused=false;this.onplaying?.();return Promise.resolve()},pause(){this.paused=true;this.onpause?.()}};audios.push(a);return a}}),
+    createPlayback:options=>createPlayback({...options,setTimer:(fn,delayMs)=>{mediaTimers.set(++mediaTimer,{fn,delayMs});return mediaTimer},clearTimer:id=>mediaTimers.delete(id),createAudio:url=>{const a={url,paused:false,playCalls:0,play(){this.playCalls++;if(audioPlay)return audioPlay(this,audios.indexOf(this));this.paused=false;this.onplaying?.();return Promise.resolve()},pause(){this.paused=true;this.onpause?.()}};audios.push(a);return a}}),
     createDictionaryClient:()=>async(word,args)=>{
       if(lookup)return lookup(word,args,contents);
       return content.validatePreparedResponse(word,{schema:1,requestId:args.requestId,wordId:word.id,normalizedForm:word.normalized,provider:'merriam-webster/learners',status:'ready',content:contents[db.words.findIndex(w=>w.id===word.id)]},args.requestId,reviews);
@@ -55,18 +55,35 @@ async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=fa
   const source=fs.readFileSync(new URL('./app.mjs',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/^void auditStoredContent\(\);$/m,'globalThis.__startupAudit = auditStoredContent();');
   // Capture the actual feedback task, including hashing; do not guess event-loop speed.
   vm.runInContext(source+'\nconst __actualFeedback=checkSentence;globalThis.__feedbackTasks=[];checkSentence=(...args)=>{const task=__actualFeedback(...args);__feedbackTasks.push(task);return task;};',ctx);let pendingAuditHtml=null;if(capturePendingAudit){vm.runInContext('active=db.sessions[0].id;render()',ctx);pendingAuditHtml=nodes.get('#lesson').innerHTML;}await ctx.__startupAudit;await settle();
-  const flushPlayback=()=>{for(const [id,fn]of [...mediaTimers]){mediaTimers.delete(id);fn();}};
+  const advancePlayback=ms=>{for(const [id,timer]of [...mediaTimers]){if(timer.delayMs>ms)timer.delayMs-=ms;else{mediaTimers.delete(id);timer.fn();}}};
+  const flushPlayback=()=>{if(autoFlushPlayback)advancePlayback(Infinity);};
   vm.runInContext('active=db.sessions[0].id;render()',ctx);flushPlayback();await settle();
   const button=text=>{const all=[];const walk=n=>{all.push(n);for(const c of n.children||[])walk(c)};walk(nodes.get('#lesson'));return all.find(n=>n.textContent===text)};
-  return{ctx,nodes,audios,ownAudios,db,contents,pendingAuditHtml,reviews,button,scrolls,anchors,feedbackStarted,feedbackDone:()=>Promise.all(ctx.__feedbackTasks),element:pred=>{const walk=n=>pred(n)?n:(n.children||[]).map(walk).find(Boolean);return walk(nodes.get('#lesson'));},get preparer(){return preparer},get rootWrites(){return rootWrites},state:()=>JSON.parse(vm.runInContext('JSON.stringify(db)',ctx)),run:code=>{const value=vm.runInContext(code,ctx);flushPlayback();return value}};
+  return{ctx,nodes,audios,ownAudios,db,contents,pendingAuditHtml,reviews,button,scrolls,anchors,advancePlayback,feedbackStarted,feedbackDone:()=>Promise.all(ctx.__feedbackTasks),element:pred=>{const walk=n=>pred(n)?n:(n.children||[]).map(walk).find(Boolean);return walk(nodes.get('#lesson'));},get preparer(){return preparer},get rootWrites(){return rootWrites},state:()=>JSON.parse(vm.runInContext('JSON.stringify(db)',ctx)),run:code=>{const value=vm.runInContext(code,ctx);flushPlayback();return value}};
 }
+test('teaching autoplay waits one second and same-card rendering does not postpone the original deadline',async()=>{
+ const t=await setup({phase:'teach',autoFlushPlayback:false}),first=t.audios[0];
+ assert.equal(first.playCalls,0);assert.match(t.nodes.get('#mediaStatus').textContent,/即将播放/);
+ t.advancePlayback(500);t.run('render();render()');t.advancePlayback(499);assert.equal(first.playCalls,0);
+ t.advancePlayback(1);await settle();assert.equal(first.playCalls,1);assert.equal(t.state().sessions[0].listened,false);
+ t.advancePlayback(1000);assert.equal(first.playCalls,1);
+});
+test('quick teaching-card changes or exit cancel pending audio; manual playback remains immediate and cancels its timer',async()=>{
+ const t=await setup({phase:'teach',autoFlushPlayback:false}),first=t.audios[0];
+ t.advancePlayback(400);t.button('下一步').onclick();const second=t.audios[1];
+ t.advancePlayback(600);assert.equal(first.playCalls,0);assert.equal(second.playCalls,0);
+ await t.button('播放词典录音').onclick();const manual=t.audios[2];assert.equal(manual.playCalls,1);
+ t.advancePlayback(1000);assert.equal(first.playCalls,0);assert.equal(second.playCalls,0);assert.equal(manual.playCalls,1);
+ const exited=await setup({phase:'teach',autoFlushPlayback:false}),pending=exited.audios[0];exited.run("go('home')");exited.advancePlayback(1000);assert.equal(pending.playCalls,0);assert.equal(exited.state().events.length,0);
+});
 test('teaching card autoplays once, keeps playback through same-card redraws and stops old audio on next word',async()=>{
  const t=await setup({phase:'teach'});assert.equal(t.audios.length,1);assert.equal(t.state().sessions[0].listened,false);
  const first=t.audios[0],late=first.onended;assert.equal(typeof late,'function');
  t.run('render();render()');assert.equal(t.audios.length,1);assert.equal(first.paused,false);assert.equal(first.onended,late);
  t.button('暂停播放').onclick();t.run('render()');assert.equal(t.audios.length,1);assert.equal(first.paused,true);
  await t.button('继续播放').onclick();assert.equal(first.paused,false);
- t.button('下一步').onclick();await settle();assert.equal(first.paused,true);assert.equal(t.audios.length,2);assert.equal(t.state().sessions[0].index,1);
+ t.button('下一步').onclick();assert.equal(first.paused,true);assert.equal(t.audios.length,2);assert.equal(t.state().sessions[0].index,1);
+ t.advancePlayback(1000);await settle();
  const before=t.state().events.length;late();assert.equal(t.state().events.length,before,'old completion cannot mark the new word heard');
  t.audios[1].onended();assert.equal(t.state().sessions[0].listened,true);
  t.run('render()');assert.equal(t.audios.length,2,'ending or redraw must not autoplay again');
