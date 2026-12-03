@@ -11,7 +11,7 @@ import {createPlayback} from './media.mjs';
 import {reviewedLessons as catalogLessons} from './review-catalog.mjs';
 const actualInputCheck=createInputChecker({fetcher:async()=>new Response(fs.readFileSync(new URL('./assets/spelling-en-us.txt',import.meta.url),'utf8'))});
 const settle=async()=>{for(let i=0;i<15;i++)await new Promise(setImmediate)};
-async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=false,capturePendingAudit=false,lookup,mediaDevices,mediaRecorder,auditDelayMs=0,feedbackService=null,inputChecker=null}={}){
+async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=false,capturePendingAudit=false,lookup,mediaDevices,mediaRecorder,auditDelayMs=0,feedbackService=null,inputChecker=null,audioPlay=null,hidden=false,autoFlushPlayback=true}={}){
   const db=core.fresh();core.createBatch(db,`${lessonForm||'worda'},wordb`,'TEST ONLY');const reviews=[];
   const contents=[];
   for(const [i,w]of db.words.entries()){
@@ -30,7 +30,11 @@ async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=fa
     append(...items){this.children.push(...items)},replaceChildren(...items){this.children=[];this.append(...items)},focus(){},scrollIntoView(){anchors.push(key)},addEventListener(){},classList:{toggle(){}},setAttribute(){},removeAttribute(){},
     insertAdjacentHTML(pos,text){html+=text;if(text.includes('id="spelling"'))nodes.set('#spelling',make('#spelling'));if(text.includes('id="sentence"'))nodes.set('#sentence',make('#sentence'));},
   }};
-  const document={hidden:false,addEventListener(){},createTextNode(text){return {textContent:text}},querySelector(key){if(key==='#sentenceFeedback'){const find=n=>n.id==='sentenceFeedback'?n:(n.children||[]).map(find).find(Boolean);return [...nodes.values()].map(find).find(Boolean)||null;}if(['#spelling','#sentence','#resumePrepared'].includes(key))return nodes.get(key)||null;if(!nodes.has(key))nodes.set(key,make(key));return nodes.get(key)},querySelectorAll(){return[]},createElement(){return make('button')}};
+  const document={hidden,addEventListener(){},createTextNode(text){return {textContent:text}},querySelector(key){if(key==='#meaningImage'){
+    // A query must not invent an image before its markup is inserted.
+    const contains=n=>!!n&&(n.innerHTML?.includes('id="meaningImage"')||(n.children||[]).some(contains));
+    if(!contains(nodes.get('#lesson')))return null;
+  }if(key==='#sentenceFeedback'){const find=n=>n.id==='sentenceFeedback'?n:(n.children||[]).map(find).find(Boolean);return [...nodes.values()].map(find).find(Boolean)||null;}if(['#spelling','#sentence','#resumePrepared'].includes(key))return nodes.get(key)||null;if(!nodes.has(key))nodes.set(key,make(key));return nodes.get(key)},querySelectorAll(){return[]},createElement(){return make('button')}};
   let feedbackHashCalls=0,reportStarted;const feedbackStarted=new Promise(resolve=>reportStarted=resolve);
   const mockFetch=async(url,options)=>{if(url.endsWith('/health'))return new Response(JSON.stringify({configured:true,qualityApproved:true}));const pending=feedbackService(JSON.parse(options.body),options);reportStarted();return new Response(JSON.stringify(await pending));};
   const ctx=vm.createContext({...core,...content,...feedback,sentenceFeedbackConfig:{enabled:!!feedbackService,apiBase:feedbackService?'https://feedback.test':''},createFeedbackClient:options=>feedback.createFeedbackClient({...options,fetcher:mockFetch}),fetch:mockFetch,feedbackRequest:async(...args)=>{if(feedbackService)await new Promise(resolve=>setTimeout(resolve,++feedbackHashCalls===1?20:100));return feedback.feedbackRequest(...args);},AbortController,console,document,structuredClone,
@@ -41,7 +45,7 @@ async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=fa
     createRecorder:options=>createRecorder({...options,getStream:()=>ctx.navigator.mediaDevices.getUserMedia({audio:true}),createMediaRecorder:stream=>new ctx.MediaRecorder(stream),makeUrl:()=>'blob:test-only',revokeUrl:()=>{},createAudio:url=>{const a={url,pause(){},play:()=>Promise.resolve()};ownAudios.push(a);return a;}}),
     MediaRecorder:mediaRecorder||class{constructor(stream){this.stream=stream;this.state='inactive'}start(){this.state='recording'}stop(){this.state='inactive'}},
     reviewedContent:reviews,reviewedLessons:{},contentConfig:{apiBase:'https://test.invalid',automaticQueriesApproved:true,contentRetentionApproved:true},
-    createPlayback:options=>createPlayback({...options,setTimer:fn=>{mediaTimers.set(++mediaTimer,fn);return mediaTimer},clearTimer:id=>mediaTimers.delete(id),createAudio:url=>{const a={url,paused:false,play(){this.paused=false;this.onplaying?.();return Promise.resolve()},pause(){this.paused=true;this.onpause?.()}};audios.push(a);return a}}),
+    createPlayback:options=>createPlayback({...options,setTimer:(fn,delayMs)=>{mediaTimers.set(++mediaTimer,{fn,delayMs});return mediaTimer},clearTimer:id=>mediaTimers.delete(id),createAudio:url=>{const a={url,paused:false,playCalls:0,play(){this.playCalls++;if(audioPlay)return audioPlay(this,audios.indexOf(this));this.paused=false;this.onplaying?.();return Promise.resolve()},pause(){this.paused=true;this.onpause?.()}};audios.push(a);return a}}),
     createDictionaryClient:()=>async(word,args)=>{
       if(lookup)return lookup(word,args,contents);
       return content.validatePreparedResponse(word,{schema:1,requestId:args.requestId,wordId:word.id,normalizedForm:word.normalized,provider:'merriam-webster/learners',status:'ready',content:contents[db.words.findIndex(w=>w.id===word.id)]},args.requestId,reviews);
@@ -51,11 +55,69 @@ async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=fa
   const source=fs.readFileSync(new URL('./app.mjs',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/^void auditStoredContent\(\);$/m,'globalThis.__startupAudit = auditStoredContent();');
   // Capture the actual feedback task, including hashing; do not guess event-loop speed.
   vm.runInContext(source+'\nconst __actualFeedback=checkSentence;globalThis.__feedbackTasks=[];checkSentence=(...args)=>{const task=__actualFeedback(...args);__feedbackTasks.push(task);return task;};',ctx);let pendingAuditHtml=null;if(capturePendingAudit){vm.runInContext('active=db.sessions[0].id;render()',ctx);pendingAuditHtml=nodes.get('#lesson').innerHTML;}await ctx.__startupAudit;await settle();
-  const flushPlayback=()=>{for(const [id,fn]of [...mediaTimers]){mediaTimers.delete(id);fn();}};
+  const advancePlayback=ms=>{for(const [id,timer]of [...mediaTimers]){if(timer.delayMs>ms)timer.delayMs-=ms;else{mediaTimers.delete(id);timer.fn();}}};
+  const flushPlayback=()=>{if(autoFlushPlayback)advancePlayback(Infinity);};
   vm.runInContext('active=db.sessions[0].id;render()',ctx);flushPlayback();await settle();
   const button=text=>{const all=[];const walk=n=>{all.push(n);for(const c of n.children||[])walk(c)};walk(nodes.get('#lesson'));return all.find(n=>n.textContent===text)};
-  return{ctx,nodes,audios,ownAudios,db,contents,pendingAuditHtml,reviews,button,scrolls,anchors,feedbackStarted,feedbackDone:()=>Promise.all(ctx.__feedbackTasks),element:pred=>{const walk=n=>pred(n)?n:(n.children||[]).map(walk).find(Boolean);return walk(nodes.get('#lesson'));},get preparer(){return preparer},get rootWrites(){return rootWrites},state:()=>JSON.parse(vm.runInContext('JSON.stringify(db)',ctx)),run:code=>{const value=vm.runInContext(code,ctx);flushPlayback();return value}};
+  return{ctx,nodes,audios,ownAudios,db,contents,pendingAuditHtml,reviews,button,scrolls,anchors,advancePlayback,feedbackStarted,feedbackDone:()=>Promise.all(ctx.__feedbackTasks),element:pred=>{const walk=n=>pred(n)?n:(n.children||[]).map(walk).find(Boolean);return walk(nodes.get('#lesson'));},get preparer(){return preparer},get rootWrites(){return rootWrites},state:()=>JSON.parse(vm.runInContext('JSON.stringify(db)',ctx)),run:code=>{const value=vm.runInContext(code,ctx);flushPlayback();return value}};
 }
+test('teaching autoplay waits one second and same-card rendering does not postpone the original deadline',async()=>{
+ const t=await setup({phase:'teach',autoFlushPlayback:false}),first=t.audios[0];
+ assert.equal(first.playCalls,0);assert.match(t.nodes.get('#mediaStatus').textContent,/即将播放/);
+ t.advancePlayback(500);t.run('render();render()');t.advancePlayback(499);assert.equal(first.playCalls,0);
+ t.advancePlayback(1);await settle();assert.equal(first.playCalls,1);assert.equal(t.state().sessions[0].listened,false);
+ t.advancePlayback(1000);assert.equal(first.playCalls,1);
+});
+test('quick teaching-card changes or exit cancel pending audio; manual playback remains immediate and cancels its timer',async()=>{
+ const t=await setup({phase:'teach',autoFlushPlayback:false}),first=t.audios[0];
+ t.advancePlayback(400);t.button('下一步').onclick();const second=t.audios[1];
+ t.advancePlayback(600);assert.equal(first.playCalls,0);assert.equal(second.playCalls,0);
+ await t.button('播放词典录音').onclick();const manual=t.audios[2];assert.equal(manual.playCalls,1);
+ t.advancePlayback(1000);assert.equal(first.playCalls,0);assert.equal(second.playCalls,0);assert.equal(manual.playCalls,1);
+ const exited=await setup({phase:'teach',autoFlushPlayback:false}),pending=exited.audios[0];exited.run("go('home')");exited.advancePlayback(1000);assert.equal(pending.playCalls,0);assert.equal(exited.state().events.length,0);
+});
+test('teaching card autoplays once, keeps playback through same-card redraws and stops old audio on next word',async()=>{
+ const t=await setup({phase:'teach'});assert.equal(t.audios.length,1);assert.equal(t.state().sessions[0].listened,false);
+ const first=t.audios[0],late=first.onended;assert.equal(typeof late,'function');
+ t.run('render();render()');assert.equal(t.audios.length,1);assert.equal(first.paused,false);assert.equal(first.onended,late);
+ t.button('暂停播放').onclick();t.run('render()');assert.equal(t.audios.length,1);assert.equal(first.paused,true);
+ await t.button('继续播放').onclick();assert.equal(first.paused,false);
+ t.button('下一步').onclick();assert.equal(first.paused,true);assert.equal(t.audios.length,2);assert.equal(t.state().sessions[0].index,1);
+ t.advancePlayback(1000);await settle();
+ const before=t.state().events.length;late();assert.equal(t.state().events.length,before,'old completion cannot mark the new word heard');
+ t.audios[1].onended();assert.equal(t.state().sessions[0].listened,true);
+ t.run('render()');assert.equal(t.audios.length,2,'ending or redraw must not autoplay again');
+ t.button('下一步').onclick();assert.equal(t.state().sessions[0].phase,'sentence');assert.equal(t.audios.length,2,'other phases retain their playback policy');
+});
+test('blocked teaching autoplay leaves manual retry available without falsely recording listening or looping',async()=>{
+ const t=await setup({phase:'teach',audioPlay:(audio,index)=>index===0?Promise.reject(Error('NotAllowedError')):Promise.resolve()});
+ assert.equal(t.audios.length,1);assert.equal(t.state().sessions[0].listened,false);assert.match(t.nodes.get('#mediaStatus').textContent,/播放失败/);
+ t.run('render()');assert.equal(t.audios.length,1);assert(t.button('播放词典录音'));
+ await t.button('播放词典录音').onclick();t.audios[1].onended();assert.equal(t.state().sessions[0].listened,true);
+});
+test('waiting and hidden teaching cards do not autoplay; visible entry and deliberate re-entry each play once',async()=>{
+ const missing=await setup({phase:'teach',allMissing:true});assert.equal(missing.audios.length,0);
+ const t=await setup({phase:'teach',hidden:true});assert.equal(t.audios.length,0);
+ t.ctx.document.hidden=false;t.run('render()');await settle();assert.equal(t.audios.length,1);
+ t.run("go('home');active=db.sessions[0].id;render()");await settle();assert.equal(t.audios.length,2);
+ for(const phase of ['pronounce','spell']){const other=await setup({phase});assert.equal(other.audios.length,0);}
+});
+test('teach header keeps the working dictionary controls with word identity and preserves hidden answers elsewhere',async()=>{
+ const t=await setup({phase:'teach',lessonForm:'apple'});
+ const header=t.element(n=>n.className==='teaching-header');assert(header,'word and playback belong in one header');
+ assert(header.children.some(n=>n.className==='word-heading'&&n.innerHTML.includes('apple')));
+ const meta=header.children.find(n=>n.className==='lesson-meta');assert(meta);
+ const audio=meta.children.find(n=>n.className==='audio-controls');assert(audio);
+ const play=audio.children.find(n=>n.textContent==='播放词典录音');assert(play);await play.onclick();
+ assert(t.audios.length>0);assert.equal(t.state().sessions[0].phase,'teach');
+ for(const phase of ['sound','pronounce','spell']){const other=await setup({phase});assert.equal(other.element(n=>n.className==='teaching-header'),undefined);}
+});
+test('legacy teach image failure hides the image, while an old handler cannot affect a later phase',async()=>{
+ const t=await setup({phase:'teach',lessonForm:'apple'}),image=t.ctx.document.querySelector('#meaningImage');
+ assert(image);assert.equal(typeof image.onerror,'function');const late=image.onerror;
+ image.onerror();assert.equal(image.hidden,true);assert.equal(image.onerror,null);
+ image.hidden=false;t.run("perform('next')");late();assert.equal(image.hidden,false,'late image failure belongs to the old phase');
+});
 test('R5: result gives colored plain-language problems and has no correction choices',async()=>{
  const t=await setup();t.run("active=null;location.hash='#new';draft='pear；youuu、pear     ice、bear/ice';render()");
  await t.nodes.get('#check').onclick();
@@ -200,8 +262,13 @@ test('Q3a：全组待补显示明确终态，不允许用先学入口伪造进�
  const t=await setup({allMissing:true,lookup:async()=>({status:'review_required'})});
  assert.match(t.nodes.get('#lesson').innerHTML,/本词内容待补充/);
  const choose=t.nodes.get('#waitingActions').children.find(n=>n.textContent.startsWith('先学本组已就绪词'));
- assert.equal(choose.disabled,true);const before=t.state();choose.onclick();assert.deepEqual(t.state(),before);
+ assert.equal(choose.disabled,true);assert.equal(choose.hidden,true);const before=t.state();choose.onclick();assert.deepEqual(t.state(),before);
  assert.equal(t.state().batches[0].completedAt,null);
+});
+test('configured address with disabled online permissions explains that no online task is running',async()=>{
+ const t=await setup({allMissing:true,lookup:async()=>({status:'review_required'})});
+ const html=t.run("contentConfig.automaticQueriesApproved=false;contentConfig.contentRetentionApproved=false;const __prepBox={dataset:{preparation:db.batches[0].id},querySelector:()=>null,insertAdjacentHTML(){},innerHTML:''};document.querySelectorAll=()=>[__prepBox];paintPreparation();__prepBox.innerHTML");
+ assert.match(html,/在线内容准备尚未启用/);assert.match(html,/没有任务在后台运行/);
 });
 test('Q3a：启动核对尚未完成时，等待页不泄露声音、发音和默写的拼写',async()=>{
  for(const phase of ['sound','pronounce','spell','spellRetry']){
@@ -245,18 +312,17 @@ test('空句不能被保存按钮隐式当成跳过；主动跳过才记录独�
  const event=t.state().events.at(-1);assert.equal(event.skipped,true);assert.equal(event.exerciseType,'independent');assert.equal(event.feedback,'not_evaluated');
 });
 
-test('中文可重复显隐，只有一份段落，不重绘页面或改变位置',async()=>{
- const t=await setup({phase:'teach'});const reveal=t.button('显示中文');
- const translation=t.element(n=>n.id==='lessonTranslation');const writes=t.rootWrites;
- assert.equal(translation.hidden,true);reveal.onclick();assert.equal(translation.hidden,false);
- assert.equal(reveal.textContent,'隐藏中文');assert.equal(t.state().events.at(-1).type,'chinese');
- reveal.onclick();assert.equal(translation.hidden,true);reveal.onclick();
- assert.equal(translation.hidden,false);assert.equal(t.rootWrites,writes);
+test('讲解页中文默认可见，无显隐按钮，也不伪记主动查看中文事件',async()=>{
+ const t=await setup({phase:'teach'});const translation=t.element(n=>n.id==='lessonTranslation');
+ assert.equal(translation.hidden,false);assert.equal(translation.textContent,'测试含义');
+ assert.equal(t.button('显示中文'),undefined);assert.equal(t.button('隐藏中文'),undefined);
+ assert.equal(t.state().events.some(e=>e.type==='chinese'),false);
  assert.equal(t.state().sessions[0].phase,'teach');assert.equal(t.state().sessions[0].index,0);
 });
-test('中文查看保存失败时不假装展开，不写成功历史',async()=>{
+test('讲解中文可见但保存失败仍不推进或写成功历史',async()=>{
  const t=await setup({phase:'teach'});t.run("localStorage.setItem=()=>{throw Error('full')}");
- t.button('显示中文').onclick();assert.equal(t.element(n=>n.id==='lessonTranslation').hidden,true);
+ t.button('下一步').onclick();assert.equal(t.element(n=>n.id==='lessonTranslation').hidden,false);
+ assert.equal(t.state().sessions[0].index,0);
  assert.equal(t.state().events.length,0);assert.match(t.nodes.get('#error').textContent,/没有完成/);
 });
 test('造句保存后移除空输入区，原句事件与继续路径保留',async()=>{
@@ -366,9 +432,9 @@ test('Q2：十三词声音中文正文仅含词义，来源另可查且原数据
  }
 });
 test('Q2：十三词教学中文仅含词义，折叠来源保留中文出处',async()=>{
- for(const [form,want]of translations){const t=await setup({phase:'teach',lessonForm:form});t.button('显示中文').onclick();assert.equal(t.element(n=>n.id==='lessonTranslation').textContent,want);
+ for(const [form,want]of translations){const t=await setup({phase:'teach',lessonForm:form});assert.equal(t.element(n=>n.id==='lessonTranslation').textContent,want);assert.equal(t.element(n=>n.id==='lessonTranslation').hidden,false);
   const source=lessonMarkup(t).match(/<details class="lesson-sources">([\s\S]*?)<\/details>/)?.[1];assert(source);assert(source.includes('中文：词间编写'));
-  t.button('隐藏中文').onclick();assert.equal(t.element(n=>n.id==='lessonTranslation').hidden,true);
+  assert.equal(t.button('显示中文'),undefined);
  }
 });
 test('Q5：提交后结果含播报语义与正确/差异文案，重练身份准确，保存失败不揭晓',async()=>{

@@ -1,17 +1,18 @@
 import {createInputChecker,inspectInput} from './spelling.mjs?v=20261108-input-r5f1';
 import {createFeedbackClient,feedbackRequest} from './sentence-feedback.mjs?v=20261031-rfix-final2';
 import {createRecorder} from './recording.mjs?v=20261031-rfix-final2';
-import {fresh,parse,scanInput,splitPhraseInput,norm,originalGroupWords,deferUnavailable,createBatch,session,selectContinueSession,getOrCreateReplay,currentId,ready,act,validate,merge,transaction,latestSentenceEvent,addSentenceFeedback,reviseSentence} from './core.mjs?v=20261108-input-r5f1';
+import {fresh,parse,scanInput,splitPhraseInput,norm,originalGroupWords,deferUnavailable,createBatch,session,selectContinueSession,getOrCreateReplay,currentId,ready,act,validate,merge,transaction,latestSentenceEvent,addSentenceFeedback,reviseSentence} from './core.mjs?v=20261130-v012';
 import {createPlayback} from './media.mjs?v=20261031-rfix-final2';
 import {createPreparer,createDictionaryClient,checkReviewedContent,reviewedUpgrade,canonical,preparationMessage} from './content.mjs?v=20261031-rfix-final2';
 import {contentConfig,sentenceFeedbackConfig} from './config.mjs?v=20261031-rfix-final2';
 import {reviewedContent,reviewedLessons} from './review-catalog.mjs?v=20261031-rfix-final2';
+import {lessonDetailMarkup} from './lesson-detail.mjs?v=20261130-v012';
 const $=s=>document.querySelector(s), app=$('#app'), error=$('#error');
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const checkInput=createInputChecker();
 let inputCheckVersion=0,inputCheckController=null;
 let db=fresh(),active=null,resumeId=null,draft='',inputOriginal=null,inputSourceLocked=false,name='',preview=null,incoming=null,loadFailed=false,filter='all';
-let pageEpoch=0,mediaControls=null,recordControls=null,pronunciationControls=null,waitingControls=null,lastRenderedPosition=null;
+let pageEpoch=0,mediaControls=null,recordControls=null,pronunciationControls=null,waitingControls=null,lastRenderedPosition=null,teachingAutoplayOwner=null;
 const checkedContent=new Map(),pendingContentUpgrades=new Map();
 try { const raw=localStorage.getItem('vocab-v01'); if(raw)db=validate(JSON.parse(raw)); }
 catch(e){loadFailed=true;error.textContent='现有记录读取失败，已停止写入以保护数据。请先导出原始备份：'+e.message;}
@@ -60,7 +61,7 @@ async function auditStoredContent(){
   const items=db.words.filter(w=>w.content);
   for(const word of items){
     const fingerprint=canonical(word.content);
-    try{await checkReviewedContent(word,word.content,reviewedContent);
+    try{await checkReviewedContent(word,word.content,reviewedContent,contentConfig.servicePublicKeys||[]);
       if(canonical(db.words.find(w=>w.id===word.id)?.content)===fingerprint){
         checkedContent.set(word.id,fingerprint);
         const upgrade=await reviewedUpgrade(word,reviewedLessons,reviewedContent);
@@ -79,6 +80,7 @@ async function auditStoredContent(){
 }
 const dictionaryLookup=createDictionaryClient(contentConfig,{reviews:reviewedContent,lessons:reviewedLessons});
 const preparer=createPreparer({
+  requestWaitMs:contentConfig.localPreview?60000:15000,
   getBatch:id=>db.batches.find(b=>b.id===id),
   getWords:id=>{const batch=db.batches.find(b=>b.id===id);return batch?batch.wordIds.map(wid=>db.words.find(w=>w.id===wid)):[];},
   usable,lookup:(word,options)=>word.content&&!usable(word)?Promise.resolve({status:'review_required'}):dictionaryLookup(word,options),
@@ -123,7 +125,7 @@ function paintWaiting(){
   const available=availableGroupIds(s),state=preparationState(w,status,s.batchId),readyNow=usable(w,s.phase);
   view.title.textContent=readyNow?'本词内容已就绪':state==='准备中'?'本词内容准备中':state==='失败'?'本词内容准备失败':'本词内容待补充';
   view.message.textContent=`当前位置及原词表已保留。本组另有 ${available.filter(id=>id!==w.id).length} 项内容已就绪。${s.studyPlan?.done.length?`已有 ${s.studyPlan.done.length} 个词完成全部必要步骤，整组仍未完成。`:''}待补项不会被算作完成。`;
-  view.choose.textContent=`先学本组已就绪词（${available.length}项）`;view.choose.disabled=loadFailed||!available.length||available.includes(w.id);
+  view.choose.textContent=`先学本组已就绪词（${available.length}项）`;view.choose.hidden=!available.length||available.includes(w.id);view.choose.disabled=loadFailed||view.choose.hidden;
 }
 function progressMarkup(batchId){return `<section class="preparation" data-preparation="${escape(batchId)}" aria-label="学习内容准备状态"></section>`;}
 function paintPreparation(latest=null,batchId=null){
@@ -137,7 +139,7 @@ function paintPreparation(latest=null,batchId=null){
     const remoteConfigured=!!contentConfig.apiBase&&contentConfig.automaticQueriesApproved&&contentConfig.contentRetentionApproved;
     const configured=remoteConfigured||localCount>0;
     const busy=status?.status==='preparing'&&preparer.isRunning(id);
-    const configurationCode=complete===total||localCount>0?null:!contentConfig.apiBase?'UNCONFIGURED':!configured?'REVIEW_REQUIRED':null;
+    const configurationCode=complete===total||remoteConfigured?null:'UNCONFIGURED';
     let message=busy?'正在准备已核对的学习内容。':complete===total?'本批内容已就绪，可以开始学习。':configurationCode?preparationMessage(configurationCode):status?.code?preparationMessage(status.code):status?.needsReview?'部分词的可靠录音或教学内容待补充；已就绪的内容和当前位置均已保留。':configured?'词表已保存，可以准备学习内容。':'这些词的学习内容尚待核对；当前没有准备任务正在运行。';
     const elapsed=busy?Math.min(150,Math.floor((Date.now()-status.startedAt)/1000)):Math.floor((status?.elapsedMs||0)/1000);
     const details=busy?`已用 ${elapsed} 秒 · 本轮最多 150 秒${status.estimateMs!==null?` · 预计查询还需约 ${Math.ceil(status.estimateMs/1000)} 秒`:' · 剩余时间正在估算'}`:status?.status==='timeout'?'本轮已结束；重试只处理未完成部分。':'';
@@ -221,7 +223,7 @@ function showParse(){
   },$('#confirmAction'),'primary');save.disabled=!canSave();
 }
 function renderResume(){const s=db.sessions.find(s=>s.id===resumeId);app.innerHTML=heading('继续你的学习','','回到自己的节奏')+`<section class="panel resume-panel"><h2>从上次的位置继续？</h2><p>每一步确认后的进度都已为你保留。</p><div class="resume-location">第 ${s.group+1} 组 · ${titles[s.phase]} · 第 ${s.index+1} 个词</div><p>也可以从头再学：当前位置会重置，原词表和真实历史仍保留。</p>${progressMarkup(s.batchId)}<div id="resumeActions" class="row"></div></section>`;button('继续学习 →',()=>{active=resumeId;resumeId=null;render();},$('#resumeActions'),'primary');button('从头再学',()=>{if(update(d=>{const old=d.sessions.find(x=>x.id===resumeId);const replacement=session(d.batches.find(b=>b.id===old.batchId),old.replay);Object.assign(old,replacement,{id:old.id,restarts:old.restarts+1});delete old.studyPlan;})){active=resumeId;resumeId=null;render();}},$('#resumeActions'));button('返回',()=>{resumeId=null;render();},$('#resumeActions'),'subtle');}
-function render(){const previous=lastRenderedPosition,scrollX=window.scrollX||0,scrollY=window.scrollY||0;applyContentUpgrades();stop();mediaControls=null;recordControls=null;pronunciationControls=null;waitingControls=null;feedbackAttach=null;$('#main').classList.toggle('studying',!!active);const p=page();document.querySelectorAll('[data-page]').forEach(a=>{const selected=a.dataset.page===(p==='new'?'lists':p);a.classList.toggle('active',selected);if(selected)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});$('#pageLabel').textContent=active?'词汇练习':resumeId?'继续学习':({home:'我的学习',lists:'我的词表',new:'添加词表',settings:'备份与设置'}[p]);document.title='词间 · '+$('#pageLabel').textContent;$('#settingsPanel').hidden=p!=='settings'||!!active||!!resumeId;app.hidden=p==='settings'&&!active&&!resumeId;app.innerHTML='';if(active)renderStudy();else if(resumeId)renderResume();else if(p==='home')renderHome();else if(p==='lists')renderLists();else if(p==='new')renderForm();paintPreparation();const current=currentPosition();lastRenderedPosition=current;if(active){if(previous&&current&&['sessionId','wordId','phase','group','index','restarts'].every(k=>previous[k]===current[k]))window.scrollTo(scrollX,scrollY);else document.querySelector('.study-card')?.scrollIntoView?.({block:'start',behavior:'instant'});}else window.scrollTo(0,0);}
+function render(){const previous=lastRenderedPosition,scrollX=window.scrollX||0,scrollY=window.scrollY||0;applyContentUpgrades();const position=currentPosition();if(!sameAttempt(previous,position))teachingAutoplayOwner=null;const keepTeachingAudio=position?.phase==='teach'&&sameAttempt(previous,position)&&usable(db.words.find(w=>w.id===position.wordId),'teach');if(!keepTeachingAudio)stop();mediaControls=null;recordControls=null;pronunciationControls=null;waitingControls=null;feedbackAttach=null;$('#main').classList.toggle('studying',!!active);const p=page();document.querySelectorAll('[data-page]').forEach(a=>{const selected=a.dataset.page===(p==='new'?'lists':p);a.classList.toggle('active',selected);if(selected)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});$('#pageLabel').textContent=active?'词汇练习':resumeId?'继续学习':({home:'我的学习',lists:'我的词表',new:'添加词表',settings:'备份与设置'}[p]);document.title='词间 · '+$('#pageLabel').textContent;$('#settingsPanel').hidden=p!=='settings'||!!active||!!resumeId;app.hidden=p==='settings'&&!active&&!resumeId;app.innerHTML='';if(active)renderStudy();else if(resumeId)renderResume();else if(p==='home')renderHome();else if(p==='lists')renderLists();else if(p==='new')renderForm();paintPreparation();const current=currentPosition();lastRenderedPosition=current;if(active){if(previous&&current&&['sessionId','wordId','phase','group','index','restarts'].every(k=>previous[k]===current[k]))window.scrollTo(scrollX,scrollY);else document.querySelector('.study-card')?.scrollIntoView?.({block:'start',behavior:'instant'});}else window.scrollTo(0,0);}
 app.addEventListener('click',e=>{const target=e.target.closest('button');if(!target)return;if(target.dataset.go)go(target.dataset.go);else if(target.dataset.prepare)startPreparation(target.dataset.prepare,true);else if(target.dataset.resume){resumeId=target.dataset.resume;render();const session=db.sessions.find(s=>s.id===resumeId);if(session&&!db.batches.find(b=>b.id===session.batchId).preparation)startPreparation(session.batchId);}else if(target.dataset.learned){filter='done';go('lists');}else if(target.dataset.replay||target.dataset.replayNew){startReplay(target.dataset.replay||target.dataset.replayNew,!!target.dataset.replayNew);}else if(target.dataset.filter){filter=target.dataset.filter;renderLists();}});
 function startReplay(batchId,newRound=false){let result;if(update(d=>{result=getOrCreateReplay(d,batchId,newRound);})){if(result.created){active=result.session.id;resumeId=null;}else{active=null;resumeId=result.session.id;}render();}}
 function perform(type,value='',options){if(update(d=>act(d,active,type,value,options)))render();}
@@ -390,7 +392,7 @@ async function probeSentenceFeedback(){
 function renderStudy(){
   const s=db.sessions.find(x=>x.id===active),b=db.batches.find(x=>x.id===s.batchId);
   app.innerHTML=(s.status==='completed'?heading('这一批，练习完成。'):'' )+
-    `<div class="study-layout"><section class="panel study-card"><div class="study-top"><span>第 ${s.group+1} / ${Math.ceil(b.wordIds.length/10)} 组</span><span class="status">已确认位置已保存</span></div><h2 class="lesson-title">${s.status==='completed'?'本次练习回顾':titles[s.phase]}</h2><div id="lesson" class="lesson-body"></div><div id="exitLesson" class="lesson-actions"></div></section>${rail(s)}</div>`;
+    `<div class="study-layout study-reading"><section class="panel study-card"><div class="study-top"><span>第 ${s.group+1} / ${Math.ceil(b.wordIds.length/10)} 组</span><span class="status">已确认位置已保存</span></div><h2 class="lesson-title">${s.status==='completed'?'本次练习回顾':titles[s.phase]}</h2><div id="lesson" class="lesson-body"></div><div id="exitLesson" class="lesson-actions"></div></section></div>`;
   const lesson=$('#lesson');
   button('退出练习',()=>go('home'),$('#exitLesson'),'subtle');
   if(s.status==='completed'){
@@ -403,7 +405,8 @@ function renderStudy(){
   }
   const w=db.words.find(x=>x.id===currentId(db,s)),c=w?.content;
   if(!usable(w,s.phase)){
-    lesson.innerHTML=`<div class="waiting"><h2 id="waitingTitle">本词内容待补充</h2><p>当前待处理项：<span lang="en">原词表第 ${b.wordIds.indexOf(w?.id)+1} 项</span></p><p id="waitingMessage">当前位置及原词表已保留，待补项不会算作完成。</p></div><div id="waitingActions" class="row"></div>${progressMarkup(s.batchId)}`;
+    document.querySelector('.study-card')?.classList.toggle('is-waiting',true);
+    lesson.innerHTML=`<div class="waiting"><p class="waiting-position">当前待处理项：原词表第 ${b.wordIds.indexOf(w?.id)+1} 项</p><h2 id="waitingTitle">本词内容待补充</h2><p id="waitingMessage">当前位置及原词表已保留，待补项不会算作完成。</p></div><div id="waitingActions" class="row"></div>${progressMarkup(s.batchId)}`;
     const choose=button('先学本组已就绪词',()=>{const ids=availableGroupIds(db.sessions.find(x=>x.id===active));if(update(d=>deferUnavailable(d,active,ids)))render();},$('#waitingActions'),'primary');
     button('保留词表并返回',()=>go('home'),$('#waitingActions'),'subtle');
     waitingControls={owner:currentPosition(),title:$('#waitingTitle'),message:$('#waitingMessage'),choose};paintWaiting();return;
@@ -412,11 +415,13 @@ function renderStudy(){
   const visual=c.visual?`<figure class="meaning-figure"><img id="meaningImage" src="${escape(c.visual.src)}" alt="${escape(c.visual.alt)}"><figcaption><details><summary>图片来源与许可</summary><span>${escape(c.visual.author)} · <a href="${escape(c.visual.licenseUrl)}" target="_blank" rel="noopener noreferrer">${escape(c.visual.license)}</a> · <a href="${escape(c.visual.sourcePage)}" target="_blank" rel="noopener noreferrer">来源页</a><br>${escape(c.visual.changes)}</span></details></figcaption></figure>`:'';
 
   const meaning=visual?`<div class="meaning-context">${visual}${context}</div>`:context;
-  lesson.innerHTML=(['teach','sentence'].includes(s.phase)?`<details class="lesson-context"><summary>查看情境提示</summary>${meaning}</details>`:meaning)+
+  lesson.classList.toggle('teaching-lesson',s.phase==='teach');
+  lesson.innerHTML=(s.phase==='teach'?'':s.phase==='sentence'?`<details class="lesson-context"><summary>查看情境提示</summary>${meaning}</details>`:meaning)+
     `<p id="mediaStatus" class="media-status" role="status" aria-live="polite"></p>`;
-  const meaningImage=$('#meaningImage');if(meaningImage){const owner=currentPosition();meaningImage.onerror=()=>{if(sameAttempt(currentPosition(),owner)){meaningImage.hidden=true;meaningImage.closest?.('.meaning-context')?.classList.add('no-image');meaningImage.closest?.('.meaning-figure')?.insertAdjacentHTML('afterend','<p class="lesson-help">图片暂不可用，可根据下方情境继续。</p>');meaningImage.onerror=null;}};}
   const meta=document.createElement('div');meta.className='lesson-meta';
   meta.innerHTML=`<p class="status lesson-source">${escape(c.audio.source)} · ${c.audio.accent==='US'?'美音':'英音'}</p>`;lesson.append(meta);
+  let notice;
+  if(c.serviceProof?.record.method==='ai'){notice=document.createElement('p');notice.className='content-quality-notice';notice.textContent='AI生成 · 已通过独立AI审核，未人工审核';lesson.append(notice);}
   const audio=document.createElement('div');audio.className='audio-controls';meta.append(audio);
   const content=document.createElement('div');content.className='lesson-content';lesson.append(content);
   const controls=document.createElement('div');controls.className='lesson-controls';lesson.append(controls);
@@ -451,17 +456,19 @@ function renderStudy(){
       pronunciationControls={owner:currentPosition(),choices,help,buttons};paintPronunciation();
     }
   }else if(s.phase==='teach'){
-    content.insertAdjacentHTML('beforeend',`<div class="word-heading"><h3 class="answer" lang="en">${escape(w.surface)}</h3><p class="lesson-ipa">/${escape(c.ipa)}/ <span class="lesson-source">${escape(c.ipaAccent)}</span></p></div><p class="lesson-definition" lang="en">${escape(c.definition)}</p><p class="lesson-example" lang="en">${escape(c.example)}</p>${c.usage?`<p class="lesson-usage"><span class="lesson-label">常见用法</span> ${escape(c.usage)}</p>`:''}<details class="lesson-sources"><summary>内容来源与说明</summary><p class="lesson-source">词性：${escape(c.partOfSpeech||'未提供')}<br>音标：${escape(c.ipaSource)}<br>释义：${escape(c.definitionSource)}<br>例句：${escape(c.exampleSource)}<br>中文：${escape(c.chineseSource||'未提供')}${c.usageSource?'<br>用法：'+escape(c.usageSource):''}<br>音频：${escape(c.audio.license)}</p></details>`);
+    content.classList.toggle('teaching-overview',true);
+    const header=document.createElement('div');header.className='teaching-header';
+    const identity=document.createElement('div');identity.className='word-heading';
+    identity.innerHTML=`<h3 class="answer" lang="en">${escape(w.surface)}</h3><p class="lesson-ipa">/${escape(c.ipa)}/ <span class="lesson-source">${escape(c.ipaAccent)}</span></p>${c.partOfSpeech?`<p class="lesson-word-class">${escape(c.partOfSpeech)} · 本次词义</p>`:''}`;
+    header.append(identity,meta);meta.append($('#mediaStatus'));content.append(header);
+    if(notice)content.append(notice);
     if(c.chinese&&c.chineseSource){
-      const translation=document.createElement('p');translation.className='translation';translation.id='lessonTranslation';translation.hidden=true;translation.textContent=c.chinese;content.append(translation);
-      const reveal=button('显示中文',()=>{
-        if(translation.hidden&&!update(d=>act(d,active,'chinese')))return;
-        translation.hidden=!translation.hidden;
-        reveal.textContent=translation.hidden?'显示中文':'隐藏中文';
-        reveal.setAttribute('aria-expanded',String(!translation.hidden));
-      },controls,'subtle');
-      reveal.setAttribute('aria-expanded','false');reveal.setAttribute('aria-controls',translation.id);
+      const translation=document.createElement('p');translation.className='translation lesson-translation';translation.id='lessonTranslation';translation.hidden=false;translation.textContent=c.chinese;content.append(translation);
     }else content.append(document.createTextNode('暂无已核对中文释义'));
+    content.insertAdjacentHTML('beforeend',`<p class="lesson-definition" lang="en">${escape(c.definition)}</p><section class="teaching-example"><h4>例句</h4><p class="lesson-example" lang="en">${escape(c.example)}</p>${c.exampleTranslation?`<p class="lesson-example-translation">${escape(c.exampleTranslation)}</p>`:''}</section>${c.usage?`<p class="lesson-usage"><span class="lesson-label">常见搭配</span> ${escape(c.usage)}</p>`:''}`);
+    if(c.details)content.insertAdjacentHTML('beforeend',lessonDetailMarkup(c.details));
+    content.insertAdjacentHTML('beforeend',`<details class="lesson-context"><summary>查看情境提示</summary>${meaning}</details>`);
+    content.insertAdjacentHTML('beforeend',`<details class="lesson-sources"><summary>内容来源与说明</summary><p class="lesson-source">词性：${escape(c.partOfSpeech||'未提供')}<br>音标：${escape(c.ipaSource)}<br>释义：${escape(c.definitionSource)}<br>例句：${escape(c.exampleSource)}<br>中文：${escape(c.chineseSource||'未提供')}${c.usageSource?'<br>用法：'+escape(c.usageSource):''}<br>音频：${escape(c.audio.license)}</p></details>`);
     button('下一步',()=>perform('next'),controls,'primary');
   }else if(s.phase==='sentence'){
     content.insertAdjacentHTML('beforeend',`<p class="lesson-example" lang="en">${escape(c.example)}</p><p class="lesson-prompt">${escape(c.sentencePrompt||'写一句自己的表达。')}</p>`);
@@ -484,6 +491,11 @@ function renderStudy(){
       button('下一步',()=>perform('next'),controls,'primary');
     }
   }
+  if(s.phase==='teach'&&!document.hidden&&!sameAttempt(teachingAutoplayOwner,currentPosition())){
+    teachingAutoplayOwner={...currentPosition()};
+    playback.schedule(c.audio.url,teachingAutoplayOwner,1000);
+  }
+  const meaningImage=$('#meaningImage');if(meaningImage){const owner=currentPosition();meaningImage.onerror=()=>{if(sameAttempt(currentPosition(),owner)){meaningImage.hidden=true;meaningImage.closest?.('.meaning-context')?.classList.add('no-image');meaningImage.closest?.('.meaning-figure')?.insertAdjacentHTML('afterend','<p class="lesson-help">图片暂不可用，可根据下方情境继续。</p>');meaningImage.onerror=null;}};}
 }
 $('#settingsPanel').addEventListener('click',e=>{const b=e.target.closest('button[data-go]');if(b)go(b.dataset.go);});
 document.querySelectorAll('.sidebar a').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();go(a.dataset.page||'home');}));

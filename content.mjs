@@ -1,4 +1,4 @@
-import {ready, norm, validateContent} from './core.mjs?v=20261031-rfix-final2';
+import {ready, norm, validateContent} from './core.mjs?v=20261130-v012';
 export const MAX_WAIT_MS = 150000;
 export const REQUEST_WAIT_MS = 15000;
 export class PreparationError extends Error {
@@ -7,7 +7,7 @@ export class PreparationError extends Error {
 const fail = (code,message) => new PreparationError(code,message);
 const cancelled = () => fail('CANCELLED','本轮准备已停止。');
 const messages = {
-  UNCONFIGURED:'词典服务尚未配置，当前没有正在运行的准备任务。',
+  UNCONFIGURED:'在线内容准备尚未启用，目前没有任务在后台运行。词表和进度已保留。',
   PERMISSION_REQUIRED:'词典自动查询和内容保存的使用范围尚未确认，当前未发送查询。',
   DEADLINE:'本轮准备已达到 150 秒上限，已结束等待。已成功的内容保留。',
   REQUEST_TIMEOUT:'词典响应超时，请稍后重试。',
@@ -30,7 +30,21 @@ export async function contentDigest(content) {
   const digest = await crypto.subtle.digest('SHA-256',bytes);
   return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2,'0')).join('');
 }
-export async function checkReviewedContent(word, content, reviews) {
+export async function checkReviewedContent(word, content, reviews, serviceKeys=[]) {
+  if(content?.serviceProof){
+    try{
+      const proof=content.serviceProof;
+      if(proof.schema!==1||typeof proof.signature!=='string'||proof.signature.length!==88||!proof.record||JSON.stringify(proof.record).length>15000)throw Error();
+      let trusted;
+      for(const key of serviceKeys.slice(0,5))if(await contentDigest(key)===proof.keyId)trusted=key;
+      if(!trusted||trusted.kty!=='OKP'||trusted.crv!=='Ed25519')throw Error();
+      const key=await crypto.subtle.importKey('jwk',trusted,'Ed25519',false,['verify']);
+      const valid=await crypto.subtle.verify('Ed25519',key,Uint8Array.from(atob(proof.signature),c=>c.charCodeAt(0)),new TextEncoder().encode(canonical(proof.record)));
+      if(!valid)throw Error();
+      const base={...content};delete base.serviceProof;
+      await checkReviewedContent(word,base,[proof.record]);return content;
+    }catch{throw fail('INVALID_RESPONSE',messages.INVALID_RESPONSE);}
+  }
   try{validateContent(content);}catch{throw fail('INVALID_RESPONSE',messages.INVALID_RESPONSE);}
   const record = reviews.find(r => r.id === content?.reviewId && r.version === content?.reviewVersion);
   if (!record || !record.reviewedBy || !Number.isFinite(Date.parse(record.reviewedAt)) ||
@@ -56,13 +70,13 @@ export async function reviewedUpgrade(word, lessons, reviews) {
   catch{return null;}
   return structuredClone(target);
 }
-export async function validatePreparedResponse(word, response, requestId, reviews) {
+export async function validatePreparedResponse(word, response, requestId, reviews, serviceKeys=[]) {
   if (!response || response.schema !== 1 || response.requestId !== requestId ||
     response.wordId !== word.id || response.normalizedForm !== word.normalized ||
     response.provider !== 'merriam-webster/learners') throw fail('INVALID_RESPONSE',messages.INVALID_RESPONSE);
   if (['review_required','not_found'].includes(response.status)) return response;
   if (response.status !== 'ready') throw fail('INVALID_RESPONSE',messages.INVALID_RESPONSE);
-  await checkReviewedContent(word,response.content,reviews);
+  await checkReviewedContent(word,response.content,reviews,serviceKeys);
   return response;
 }
 export function createDictionaryClient(config, {fetcher = fetch, reviews = [], lessons = {}} = {}) {
@@ -73,7 +87,8 @@ export function createDictionaryClient(config, {fetcher = fetch, reviews = [], l
     let endpoint;
     try { endpoint = new URL(config.apiBase); }
     catch { throw fail('UNCONFIGURED',messages.UNCONFIGURED); }
-    if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
+    const loopback=config.localPreview===true&&endpoint.protocol==='http:'&&endpoint.hostname==='127.0.0.1';
+    if ((!loopback&&endpoint.protocol !== 'https:') || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
       throw fail('UNCONFIGURED',messages.UNCONFIGURED);
     return endpoint;
   }
@@ -100,7 +115,7 @@ export function createDictionaryClient(config, {fetcher = fetch, reviews = [], l
     const text = await response.text();
     if (text.length > 1000000) throw fail('INVALID_RESPONSE',messages.INVALID_RESPONSE);
     let body;try { body = JSON.parse(text); } catch { throw fail('INVALID_RESPONSE',messages.INVALID_RESPONSE); }
-    return validatePreparedResponse(word,body,requestId,reviews);
+    return validatePreparedResponse(word,body,requestId,reviews,config.servicePublicKeys||[]);
   };
   lookup.preflight=preflight;
   return lookup;
@@ -115,7 +130,7 @@ function abortable(factory,signal) {
     Promise.resolve().then(factory).then(value => {cleanup();resolve(value);},error => {cleanup();reject(error);});
   });
 }
-export function createPreparer({getBatch,getWords,usable,lookup,commit,publish,
+export function createPreparer({getBatch,getWords,usable,lookup,commit,publish,requestWaitMs=REQUEST_WAIT_MS,
   now = () => Date.now(),setTimer = setTimeout,clearTimer = clearTimeout,makeId = () => crypto.randomUUID()}) {
   const jobs = new Map();
   function snapshot(job) {
@@ -153,7 +168,7 @@ export function createPreparer({getBatch,getWords,usable,lookup,commit,publish,
       const controller=new AbortController();
       const parentAbort=()=>controller.abort(job.controller.signal.reason || cancelled());
       job.controller.signal.addEventListener('abort',parentAbort,{once:true});
-      const remaining=Math.min(REQUEST_WAIT_MS,job.deadlineAt-now());
+      const remaining=Math.min(Math.max(1000,Math.min(60000,requestWaitMs)),job.deadlineAt-now());
       const timer=setTimer(()=>controller.abort(fail('REQUEST_TIMEOUT',messages.REQUEST_TIMEOUT)),Math.max(0,remaining));
       const requestId=makeId();
       try {

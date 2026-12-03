@@ -1,4 +1,5 @@
 import {validateFeedbackResponse} from './sentence-feedback.mjs?v=20261031-rfix-final2';
+import {validateLessonDetails} from './lesson-detail.mjs?v=20261130-v012';
 export const norm=s=>s.trim().toLowerCase().replace(/[’]/g,"'").replace(/\s+/g,' ');
 export const id=()=>crypto.randomUUID();
 export const fresh=()=>({schema:1,revision:0,words:[],batches:[],sessions:[],events:[]});
@@ -67,6 +68,8 @@ export function validateContent(c) {
   if (c === null || c === undefined) return;
   if (typeof c !== 'object' || Array.isArray(c)) throw Error('学习内容结构损坏。');
   if (c.checked !== undefined && typeof c.checked !== 'boolean') throw Error('内容核对标记损坏。');
+  if(c.details!==undefined)validateLessonDetails(c.details);
+  if(c.exampleTranslation!==undefined&&!isText(c.exampleTranslation,2000))throw Error('例句译文损坏。');
   for (const k of ['senseId','cue','ipa','ipaAccent','ipaSource','definition','definitionSource',
     'example','exampleSource','chinese','chineseSource','entryId','reviewId','reviewVersion',
     'partOfSpeech','usage','usageSource','sentencePrompt']) {
@@ -148,6 +151,7 @@ export function act(db,sid,type,value='',options={}){
   const allowed={said:['pronounce','pronounceRetry'],assess:['pronounce','pronounceRetry'],spell:['spell','spellRetry'],sentence:['sentence'],chinese:['teach'],hint:['sound'],rerecord:['pronounce','pronounceRetry'],retry:['pronounceRetry','spellRetry']};
   if(allowed[type]&&!allowed[type].includes(phase))throw Error('当前阶段不能执行此动作。');
   const event={id:id(),sessionId:s.id,batchId:s.batchId,wordId:wid,phase,type,value,at:new Date().toISOString(),attempt:s.attempt||0,restarts:s.restarts||0};
+  if(w.content.reviewId&&w.content.reviewVersion)event.contentVersion={reviewId:w.content.reviewId,reviewVersion:w.content.reviewVersion};
   if(type==='said'){
     if(s.said)throw Error('本次已确认说出，请勿重复提交。');
     s.said=true;
@@ -280,6 +284,8 @@ export function validate(db) {
   }
   const eventMap=new Map(db.events.map(e=>[e.id,e]));
   for (const e of db.events) {
+    if(e.contentVersion!==undefined&&(!e.contentVersion||typeof e.contentVersion!=='object'||
+      !['reviewId','reviewVersion'].every(k=>isText(e.contentVersion[k],500)&&e.contentVersion[k])))throw Error('教材版本引用损坏。');
     if(e.type==='defer_unready'&&(!Array.isArray(e.selectedWordIds)||!e.selectedWordIds.length||!Array.isArray(e.pendingWordIds)||new Set([...e.selectedWordIds,...e.pendingWordIds]).size!==e.selectedWordIds.length+e.pendingWordIds.length||[...e.selectedWordIds,...e.pendingWordIds].some(id=>!batches.get(e.batchId)?.wordIds.includes(id))))throw Error('待补选择历史损坏。');
     if(e.attempt!==undefined&&(!Number.isSafeInteger(e.attempt)||e.attempt<0))throw Error('尝试历史编号损坏。');
     if(e.type==='hint'&&(!['chinese','spelling'].includes(e.hintKind)||e.phase!=='sound'||!isText(e.senseId,500)))throw Error('提示历史损坏。');
