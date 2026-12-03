@@ -74,4 +74,15 @@ test('failure or unknown usage blocks subsequent and restarted calls before fetc
  await assert.rejects(()=>createPaidGate(d).run('review',async()=>{calls++;}),/GENERATION_BLOCKED/);assert.equal(calls,1);
  assert.equal(JSON.parse(await readFile(join(d,'budget.json'),'utf8')).reservedCny,0.01);
 }));
+for(const [message,expected] of [['QWEN_HTTP_400','QWEN_HTTP_400'],['QWEN_NETWORK_OR_TIMEOUT','QWEN_NETWORK_OR_TIMEOUT'],['INVALID_REVIEW','INVALID_REVIEW'],['UNKNOWN_USAGE','UNKNOWN_USAGE'],['sk-test-secret https://private.example/?token=secret','UNCLASSIFIED_FAILURE']]){
+ test('blocked paid call persists only a safe diagnostic code: '+expected,()=>fixture(async d=>{
+  let calls=0;
+  await assert.rejects(()=>createPaidGate(d).run('review',async reserve=>{await reserve(0.01);calls++;throw Error(message);}),/GENERATION_BLOCKED/);
+  const text=await readFile(join(d,'online-paygate.json'),'utf8'),state=JSON.parse(text);
+  assert.equal(state.status,'blocked');assert.equal(state.attempts.at(-1).errorCode,expected);
+  assert.equal(state.attempts.at(-1).costCny,null);assert.equal(JSON.parse(await readFile(join(d,'budget.json'))).reservedCny,0.01);
+  assert.ok(!text.includes('sk-test-secret'));assert.ok(!text.includes('private.example'));
+  await assert.rejects(()=>createPaidGate(d).run('review',()=>{calls++;}),/GENERATION_BLOCKED/);assert.equal(calls,1);
+ }));
+}
 
