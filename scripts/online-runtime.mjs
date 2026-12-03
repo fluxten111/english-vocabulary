@@ -2,6 +2,7 @@ import {readFile,open,lstat,realpath} from 'node:fs/promises';import {join,relat
 import {createLessonStore} from './lesson-store.mjs';import {createPaidGate} from './paid-gate.mjs';import {generateSample,GENERATION_PROMPT_VERSION} from './q3b-qwen.mjs';
 import {reviewGeneratedSample,REVIEW_PROMPT_VERSION} from './qwen-review.mjs';import {createLessonService} from './lesson-service.mjs';import {sealMaterial} from './signed-material.mjs';import {createLessonHandler} from './lesson-http.mjs';
 import {contentDigest} from '../content.mjs';
+import {runSemanticReview} from './semantic-review.mjs';
 async function signingKeys(directory){
  const dir=await realpath(directory),root=await realpath(fileURLToPath(new URL('../',import.meta.url))),r=relative(root,dir);
  if(r!=='..'&&!r.startsWith('../')&&!isAbsolute(r))throw Error('PRIVATE_CACHE_REQUIRED');
@@ -22,10 +23,10 @@ export async function createOnlineRuntime({directory,origin,config,inspect,admis
  if(admissionApproved!==true)throw Error('ADMISSION_POLICY_REQUIRED');
  const keys=await signingKeys(directory),gate=createPaidGate(directory,{legacyReconciliation,budgetAuthorization}),store=createLessonStore(join(directory,'online-lessons.json'));
  const charged=async(kind,input,signal,call)=>gate.run(kind,call,{signal,operationKey:await contentDigest({model:config.model,kind,promptVersion:kind==='generate'?GENERATION_PROMPT_VERSION:REVIEW_PROMPT_VERSION,input})});
- const service=createLessonService({store,inspect,policyVersion,generationVersion:GENERATION_PROMPT_VERSION,reviewVersion:REVIEW_PROMPT_VERSION,
+ const service=createLessonService({store,inspect,policyVersion:policyVersion+'|review:'+REVIEW_PROMPT_VERSION,generationVersion:GENERATION_PROMPT_VERSION,reviewVersion:REVIEW_PROMPT_VERSION,
   generate:(input,{signal}={})=>charged('generate',input,signal,reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal})),
   revise:allowRevision===false?undefined:(input,{signal}={})=>charged('generate',input,signal,reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal})),
-  review:(input,{signal}={})=>charged('review',input,signal,reserve=>reviewGeneratedSample(input,{config,approved:true,reserve,fetcher,signal}))});
+  review:(input,{signal}={})=>runSemanticReview(input,request=>charged('review',request,signal,reserve=>reviewGeneratedSample(request,{config,approved:true,reserve,fetcher,signal}))) });
  return {publicKey:keys.publicKey,handler:createLessonHandler({origin,service,seal:result=>sealMaterial(result,keys.privateKey,keys.publicKey)})};
 }
 

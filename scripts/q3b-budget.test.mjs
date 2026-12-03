@@ -4,6 +4,19 @@ import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {reserveSampleBudget} from './q3b-budget.mjs';
+test('explicit125 authorization preserves100 old reservations, raises only its approved ceiling and rejects call126',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'q3b-125-'));try{
+  const prior={maxRequests:100,approvalId:'user-20261202-v012-100'},auth={maxRequests:125,approvalId:'user-20261203-v012-125'};
+  const reservations=Array.from({length:100},(_,i)=>({caseId:'prior-'+i,amountCny:0.01}));
+  await writeFile(join(dir,'budget.json'),JSON.stringify({schema:1,task:'v012-20261130',ceilingCny:1,reservedCny:1,reservations,authorization:prior}));
+  await assert.rejects(()=>reserveSampleBudget(dir,'wrong',0.01,{...auth,approvalId:'wrong'}),/BUDGET_APPROVAL_REQUIRED/);
+  for(let i=100;i<125;i++)await reserveSampleBudget(dir,'new-'+i,0.01,auth);
+  await assert.rejects(()=>reserveSampleBudget(dir,'over',0.01,auth),/BUDGET_EXHAUSTED/);
+  const after=JSON.parse(await readFile(join(dir,'budget.json')));assert.deepEqual(after.reservations.slice(0,100),reservations);assert.equal(after.ceilingCny,1.25);assert.equal(after.reservedCny,1.25);assert.deepEqual(after.authorizationHistory[0].authorization,prior);
+  await assert.rejects(()=>reserveSampleBudget(dir,'default',0.01),/BUDGET_EXHAUSTED/);
+  after.ceilingCny=2;await writeFile(join(dir,'budget.json'),JSON.stringify(after));await assert.rejects(()=>reserveSampleBudget(dir,'corrupt',0.01,auth),/INVALID_BUDGET_STATE/);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
 test('explicit hundred-call extension preserves ninety old reservations and stops at the original yuan ceiling',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'q3b-hundred-'));try{
   const reservations=Array.from({length:90},(_,i)=>({caseId:'old-'+i,amountCny:0.01}));
