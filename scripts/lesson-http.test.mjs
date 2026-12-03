@@ -20,6 +20,12 @@ test('live HTTP entry rejects foreign origins and malformed requests before any 
  assert.equal((await h(req(origin,{word:'ice<script>',wordId:'id',requestId:'r'}))).status,400);
  assert.equal(calls,1);
 });
+test('legacy word IDs containing ordinary quotes and angle brackets remain identity-bound JSON data',async()=>{
+ const wordId='legacy " <id> & value';let selected;
+ const h=createLessonHandler({origin,service:{lookup:async word=>{selected=word;return {status:'review_required'};}},seal:async()=>{}});
+ const response=await h(new Request(origin+'/api/lookup',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({word:'ice',wordId,requestId:'r'})}));
+ assert.equal(response.status,200);assert.equal(selected,'ice');const value=await response.json();assert.equal(value.wordId,wordId);assert.equal(value.requestId,'r');
+});
 test('ready response is signed, identity-bound and hides raw model outputs; provider errors are sanitized',async()=>{
  let fail=false;const h=createLessonHandler({origin,service:{lookup:async()=>{if(fail)throw Error('secret-provider-response');return {status:'ready',content:{id:'TEST'},record:{private:'not sent'},rawOutput:'not sent'};}},seal:async r=>({...r.content,serviceProof:'TEST signature'})});
  const req=()=>new Request(origin+'/api/lookup',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({word:'ice',wordId:'id',requestId:'r'})});

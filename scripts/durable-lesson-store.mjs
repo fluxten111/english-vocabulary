@@ -80,15 +80,19 @@ export function createDurablePaidGate(storage,{initialExposureNano}={}){
  if(!Number.isSafeInteger(initialExposureNano)||initialExposureNano<0||initialExposureNano>CEILING_NANO)throw Error('INVALID_BASELINE');
  let queue=Promise.resolve();
  async function view(tx){
-  let ledger=await tx.get(ledgerKey);const baseline=await tx.get(baselineKey);
+  let ledger=await tx.get(ledgerKey);const baseline=await tx.get(baselineKey),storedReceipts=await tx.list({prefix:'paid:receipt:'});
+  // A valid older index is not proof that no later calls were charged. Read
+  // the complete receipt registry in this same transaction, including startup.
+  if(ledger===undefined&&baseline===undefined&&storedReceipts.size)throw Error('INVALID_RECEIPT');
   if(ledger===undefined&&baseline===undefined){ledger=await bindLedger({schema:1,initialExposureNano,receiptKeys:[]});await tx.put(baselineKey,{schema:1,initialExposureNano});await tx.put(ledgerKey,ledger);}
   else if(ledger===undefined||baseline===undefined||baseline.schema!==1||Object.keys(baseline).length!==2)throw Error('INVALID_RECEIPT');
   else if(baseline.initialExposureNano!==initialExposureNano)throw Error('BASELINE_MISMATCH');
   if(ledger.initialExposureNano!==initialExposureNano)throw Error('BASELINE_MISMATCH');
   if(ledger.schema!==1||Object.keys(ledger).length!==4||!Array.isArray(ledger.receiptKeys)||new Set(ledger.receiptKeys).size!==ledger.receiptKeys.length||ledger.digest!==await contentDigest(ledgerBinding(ledger)))throw Error('INVALID_RECEIPT');
+  if(storedReceipts.size!==ledger.receiptKeys.length||ledger.receiptKeys.some(key=>!storedReceipts.has(key)))throw Error('INVALID_RECEIPT');
   const receipts=[],ids=new Set();let knownNano=0,unknownNano=0,status='idle';
   for(const key of ledger.receiptKeys){
-   if(typeof key!=='string')throw Error('INVALID_RECEIPT');const row=await checkReceipt(await tx.get(key),key);
+   if(typeof key!=='string')throw Error('INVALID_RECEIPT');const row=await checkReceipt(storedReceipts.get(key),key);
    if(ids.has(row.id))throw Error('INVALID_RECEIPT');ids.add(row.id);receipts.push(row);
    if(row.status==='complete')knownNano+=row.costNano;else{unknownNano+=row.reservationNano;status=row.status==='blocked'||status==='blocked'?'blocked':'running';}
   }

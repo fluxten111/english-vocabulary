@@ -16,7 +16,8 @@ export function createLessonHandler({origin,service,seal,authorize}){
   if(request.method!=='POST'||url.pathname!=='/api/lookup')return send({code:'NOT_FOUND'},404);
   let body;try{
    const text=await request.text();if(text.length>2048)throw Error();body=JSON.parse(text);
-   if(!body||!['requestId','wordId'].every(k=>typeof body[k]==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(body[k]))||
+   if(!body||typeof body.requestId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(body.requestId)||
+    typeof body.wordId!=='string'||body.wordId.length<1||body.wordId.length>100||
     typeof body.word!=='string'||body.word.length>100||!/^[a-zA-Z]+(?:[ '’-][a-zA-Z]+)*$/.test(norm(body.word)))throw Error();
   }catch{return send({code:'INVALID_REQUEST'},400);}
   const envelope={schema:1,requestId:body.requestId,wordId:body.wordId,normalizedForm:norm(body.word),provider:'merriam-webster/learners'};

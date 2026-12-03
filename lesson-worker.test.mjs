@@ -4,11 +4,13 @@ import {createLessonWorker,LessonCoordinator} from './lesson-worker.mjs';
 import {createDurableLessonStore,createDurablePaidGate} from './scripts/durable-lesson-store.mjs';
 import {checkReviewedContent,contentDigest} from './content.mjs';
 
+const listedRows=(rows,{prefix=''}={})=>new Map([...rows].filter(([key])=>key.startsWith(prefix)).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([key,value])=>[key,structuredClone(value)]));
 class MemoryStorage {
  constructor(){this.rows=new Map();this.queue=Promise.resolve();this.fail=null;}
  async get(key){return structuredClone(this.rows.get(key));}
  async put(key,value){if(this.fail?.(key,value))throw Error('TEST_STORAGE_FAILURE');this.rows.set(key,structuredClone(value));}
- transaction(fn){const task=this.queue.then(async()=>{const rows=structuredClone(this.rows);const tx={get:async key=>structuredClone(rows.get(key)),put:async(key,value)=>{if(this.fail?.(key,value))throw Error('TEST_STORAGE_FAILURE');rows.set(key,structuredClone(value));}};const value=await fn(tx);this.rows=rows;return value;});this.queue=task.catch(()=>{});return task;}
+ async list(options){return listedRows(this.rows,options);}
+ transaction(fn){const task=this.queue.then(async()=>{const rows=structuredClone(this.rows);const tx={get:async key=>structuredClone(rows.get(key)),put:async(key,value)=>{if(this.fail?.(key,value))throw Error('TEST_STORAGE_FAILURE');rows.set(key,structuredClone(value));},list:async options=>listedRows(rows,options)};const value=await fn(tx);this.rows=rows;return value;});this.queue=task.catch(()=>{});return task;}
 }
 const identity={word:'ice',senseId:'ice#1',accent:'US',difficulty:'basic',version:'TEST-1'};
 const flashModel='qwen3.7-flash-2026-07-15',plusModel='qwen3.7-plus-2026-05-26';
@@ -172,4 +174,25 @@ test('durable historical Flash receipts without a model remain readable and neve
  const key=[...storage.rows.keys()].find(key=>key.startsWith('paid:receipt:')),row=await storage.get(key);row.schema=1;delete row.model;row.resultDigest=await contentDigest({id:row.id,kind:row.kind,operationKey:row.operationKey,reservationNano:row.reservationNano,costNano:row.costNano,result:row.result});await storage.put(key,row);
  const restarted=createDurablePaidGate(storage,{initialExposureNano:0});assert.equal((await restarted.run('review',()=>assert.fail('legacy Flash result regenerated'),{operationKey})).rawReview.verdict,'approved');
  await assert.rejects(()=>restarted.run('review',()=>assert.fail('legacy Flash approval reused for Plus'),{operationKey,model:plusModel}),/INVALID_PAID_MODEL/);
+});
+for(const [label,model,kind,amount,baseline]of [['Flash',flashModel,'generate',.01,1240000000],['Plus',plusModel,'review',.1,1150000000]])for(const status of ['complete','blocked','running']){
+ test(`durable registry rejects a genuine older ledger omitting a retained ${label} ${status} receipt`,async()=>{
+  const storage=new MemoryStorage(),gate=createDurablePaidGate(storage,{initialExposureNano:baseline});await gate.snapshot();
+  const originalLedger=await storage.get('paid:ledger');let calls=0;
+  const call=()=>gate.run(kind,async reserve=>{await reserve(amount);calls++;return {usage:status==='blocked'?null:{costCny:amount}};},{operationKey:'1'.repeat(64),model});
+  if(status==='running')storage.fail=(key,value)=>key.startsWith('paid:receipt:')&&value?.status==='complete';
+  if(status==='complete')await call();else await assert.rejects(call,status==='blocked'?/GENERATION_BLOCKED/:/TEST_STORAGE_FAILURE/);
+  storage.fail=null;const retained=await storage.list({prefix:'paid:receipt:'});assert.equal(retained.size,1);assert.equal([...retained.values()][0].status,status);
+  await storage.put('paid:ledger',originalLedger);assert.deepEqual(await storage.get('paid:ledger'),originalLedger,'restore the actual valid snapshot, without recomputing its digest');const before=structuredClone(storage.rows);
+  const restarted=createDurablePaidGate(storage,{initialExposureNano:baseline});await assert.rejects(()=>restarted.snapshot(),/INVALID_RECEIPT/);
+  await assert.rejects(()=>restarted.run(kind,async reserve=>{await reserve(amount);calls++;return {usage:{costCny:amount}};},{operationKey:'2'.repeat(64),model}),/INVALID_RECEIPT/);
+  assert.equal(calls,1,'a stale valid ledger cannot authorize another paid operation');assert.deepEqual(storage.rows,before,'failure preserves the ledger and every original receipt');
+ });
+}
+test('durable registry refuses first initialization when both metadata records are missing but a paid receipt remains',async()=>{
+ const storage=new MemoryStorage(),gate=createDurablePaidGate(storage,{initialExposureNano:1240000000});let calls=0;
+ await gate.run('generate',async reserve=>{await reserve(.01);calls++;return {usage:{costCny:.01}};},{operationKey:'3'.repeat(64)});
+ storage.rows.delete('paid:ledger');storage.rows.delete('paid:initial-exposure');const before=structuredClone(storage.rows),restarted=createDurablePaidGate(storage,{initialExposureNano:1240000000});
+ await assert.rejects(()=>restarted.snapshot(),/INVALID_RECEIPT/);await assert.rejects(()=>restarted.run('generate',async reserve=>{await reserve(.01);calls++;return {usage:{costCny:.01}};},{operationKey:'4'.repeat(64)}),/INVALID_RECEIPT/);
+ assert.equal(calls,1);assert.deepEqual(storage.rows,before,'orphan receipt evidence is never erased or replaced by an empty ledger');
 });
