@@ -1,13 +1,13 @@
 import {reviewedContent} from './review-catalog.mjs';
 import {norm} from './core.mjs';
 import {reviewedResult,inspectDictionaryResponse} from './dictionary-provider.mjs';
-import {createLessonWorker} from './lesson-worker.mjs';
+import {createLessonWorker,authorized} from './lesson-worker.mjs';
 export {LessonCoordinator} from './lesson-worker.mjs';
 const lessons=createLessonWorker();
 const respond=(body,status,origin)=>new Response(JSON.stringify(body),{status,headers:{
   'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',
   'Access-Control-Allow-Origin':origin,'Vary':'Origin',
-  'Access-Control-Allow-Methods':'POST, GET, OPTIONS','Access-Control-Allow-Headers':'Content-Type',
+  'Access-Control-Allow-Methods':'POST, GET, OPTIONS','Access-Control-Allow-Headers':'Content-Type, Authorization',
   'X-Content-Type-Options':'nosniff'
 }});
 export function createWorker({fetcher=fetch,reviews=reviewedContent}={}) {
@@ -18,7 +18,7 @@ export function createWorker({fetcher=fetch,reviews=reviewedContent}={}) {
     if(origin!==allowed)return respond({code:'ORIGIN_DENIED'},403,allowed);
     if(request.method==='OPTIONS')return new Response(null,{status:204,headers:{
       'Access-Control-Allow-Origin':allowed,'Access-Control-Allow-Methods':'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers':'Content-Type','Vary':'Origin'
+      'Access-Control-Allow-Headers':'Content-Type, Authorization','Vary':'Origin'
     }});
     const path=new URL(request.url).pathname;
     const configured=!!env.MW_API_KEY&&env.MW_AUTOMATIC_QUERIES_APPROVED==='true'&&env.MW_RETENTION_APPROVED==='true'&&!!env.QUOTA;
@@ -32,6 +32,10 @@ export function createWorker({fetcher=fetch,reviews=reviewedContent}={}) {
     if(!env.MW_API_KEY||!env.QUOTA)return respond({code:'UNCONFIGURED'},503,allowed);
     if(!inspection&&(env.MW_AUTOMATIC_QUERIES_APPROVED!=='true'||env.MW_RETENTION_APPROVED!=='true'))
       return respond({code:'PERMISSION_REQUIRED'},503,allowed);
+    if(!inspection&&env.LESSON_GENERATION_ENABLED==='true'){
+      if(typeof env.LESSON_ACCESS_TOKEN!=='string'||!/^[A-Za-z0-9_-]{43,128}$/.test(env.LESSON_ACCESS_TOKEN))return respond({code:'UNCONFIGURED'},503,allowed);
+      if(!authorized(request,env.LESSON_ACCESS_TOKEN))return respond({code:'ACCESS_DENIED'},403,allowed);
+    }
     let body;
     try{const text=await request.text();if(text.length>2048)throw Error();body=JSON.parse(text);
       if(!body||!['requestId','wordId'].every(k=>typeof body[k]==='string'&&/^[\w-]{1,100}$/.test(body[k]))||

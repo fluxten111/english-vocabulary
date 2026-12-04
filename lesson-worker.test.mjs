@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createLessonWorker,LessonCoordinator} from './lesson-worker.mjs';
+import {createWorker,DictionaryQuota} from './dictionary-worker.mjs';
 import {createDurableLessonStore,createDurablePaidGate} from './scripts/durable-lesson-store.mjs';
 import {checkReviewedContent,contentDigest} from './content.mjs';
 
@@ -15,6 +16,29 @@ class MemoryStorage {
 const identity={word:'ice',senseId:'ice#1',accent:'US',difficulty:'basic',version:'TEST-1'};
 const flashModel='qwen3.7-flash-2026-07-15',plusModel='qwen3.7-plus-2026-05-26';
 const origin='https://site.example';
+test('legacy requests require the same access code before consuming shared lesson dictionary quota',async()=>{
+ const t=await fixture(),quota=new DictionaryQuota({storage:new MemoryStorage()}),names=[];let calls=0;
+ t.env.QUOTA={getByName:name=>{names.push(name);return quota;}};
+ const worker=createWorker({fetcher:async()=>{calls++;return Response.json(dictionary);}});
+ const legacy=token=>worker.fetch(t.request({path:'/lookup',token}),t.env);
+ for(const token of ['', 'wrong'])assert.equal((await legacy(token)).status,403);
+ assert.equal(calls,0);assert.equal(names.length,0);
+ assert.equal((await legacy(t.env.LESSON_ACCESS_TOKEN)).status,200);
+ assert.equal((await t.send()).status,200);assert.deepEqual(names,['learners','learners']);
+ const preflight=await worker.fetch(t.request({path:'/lookup',method:'OPTIONS',token:''}),t.env);
+ assert.match(preflight.headers.get('Access-Control-Allow-Headers'),/Authorization/);
+});
+test('health rejects unrelated signing secrets and invalid key usages without touching providers or storage',async()=>{
+ for(const kind of ['private-mismatch','private-usage','public-usage']){
+  const t=await fixture();
+  if(kind==='private-mismatch'){
+   const other=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']),jwk=JSON.parse(t.env.LESSON_SIGNING_PRIVATE_JWK);
+   jwk.d=(await crypto.subtle.exportKey('jwk',other.privateKey)).d;t.env.LESSON_SIGNING_PRIVATE_JWK=JSON.stringify(jwk);
+  }else{const key=kind==='private-usage'?'LESSON_SIGNING_PRIVATE_JWK':'LESSON_SIGNING_PUBLIC_JWK',jwk=JSON.parse(t.env[key]);jwk.key_ops=kind==='private-usage'?['verify']:['sign'];t.env[key]=JSON.stringify(jwk);}
+  const response=await t.send({path:'/api/health',method:'GET',token:''});assert.equal(response.status,503,kind);assert.equal((await response.json()).configured,false);
+  assert.equal(t.doCalls,0);assert.equal(t.calls.length,0);assert.equal(t.storage.rows.size,0);
+ }
+});
 test('durable Plus generation needs its own explicit approval and remains charged to its model after restart',async()=>{
  const storage=new MemoryStorage(),operationKey='f'.repeat(64);let calls=0;
  const call=async reserve=>{await reserve(.1);calls++;return {usage:{costCny:.006},text:'Plus generated'};};
