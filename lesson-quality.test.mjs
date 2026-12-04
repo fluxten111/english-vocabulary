@@ -14,6 +14,9 @@ test('negative or disputed article claims are left to semantic review, while a s
  const mixed=inspectLessonQuality({...lesson,explanationZh:'并非所有名词都需要冠词，但单数名词前必须加冠词。'});
  assert.equal(mixed.acceptable,false);assert(mixed.issues.some(i=>i.code==='UNSCOPED_ARTICLE_RULE'));
 });
+test('conditions and quoted refutations keep their scope across commas',()=>{
+ for(const explanationZh of ['在没有其他限定词时，单数可数名词前需要加冠词。','单数可数名词在没有其他限定词时需要加冠词。','“单数名词前必须加冠词”，这种说法是错误的。','单数名词前通常需要加冠词，也可以用 my 或 this。'])assert.equal(inspectLessonQuality({...lesson,explanationZh}).acceptable,true,explanationZh);
+});
 test('dictionary POS mismatch and derived-only adjective examples or usages are blocked before semantic approval',()=>{
  const c={partOfSpeech:'adjective'},draft={...lesson,word:'reliable',partOfSpeech:'adjective',examples:[{en:'She is reliable.',zh:'她很可靠。'},{en:'This is a reliable car.',zh:'这是辆可靠的车。'},{en:'We need a reliable driver.',zh:'我们需要可靠的司机。'}],usage:[{en:'a reliable worker',zh:'可靠的员工'}]};
  assert.equal(inspectLessonQuality(draft,c).acceptable,true);

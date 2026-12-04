@@ -16,9 +16,12 @@ export function inspectLessonQuality(lesson,dictionaryContext){
   // Only a simple affirmative clause is mechanically rejected. Negated, disputed
   // or qualified claims need semantic review; this is not a grammar parser.
   const articleRule=chinese.filter(x=>typeof x==='string').flatMap(x=>x.split(/[。！？\n]/u))
-    .filter(sentence=>!/(?:本例|本句|这个例句|该例句)/u.test(sentence)).flatMap(sentence=>sentence.split(/[；;，,]/u)).some(clause=>
+    // Preserve sentence-level conditions and quotations. Only explicit contrast
+    // boundaries are separated; a comma alone never discards a qualifier.
+    .filter(sentence=>!/[“”‘’"'「」]|限定词|物主|指示词|如果|除非|条件|本例|本句|这个例句|该例句|在.+时/u.test(sentence))
+    .flatMap(sentence=>sentence.split(/但是?|然而/u)).some(clause=>
     /单数[^。！？；;，,\n]{0,40}(?:必须|一定要|需要?|应该?)[^。！？；;，,\n]{0,12}(?:加|使用|带|用|有)[^。！？；;，,\n]{0,12}冠词/u.test(clause)&&
-    !/(?:不|无|未|否|错误|限定词|物主|指示词|本例|本句|这个例句|该例句)/u.test(clause));
+    !/(?:不|无|未|否|错误|通常|一般|往往|常常|大多|有时|可能|可以|取决于)/u.test(clause));
   if(articleRule)add('UNSCOPED_ARTICLE_RULE','不能把单数可数名词的限定词要求写成必须加冠词；my/this等也可作限定词，或仅解释具体例句。');
   const examples=(lesson.examples||[]).map(x=>typeof x.en==='string'?norm(x.en):'');
   if(dictionaryContext?.partOfSpeech&&norm(lesson.partOfSpeech||'')!==norm(dictionaryContext.partOfSpeech))add('DICTIONARY_POS_MISMATCH','讲解词性与本次词典词义不一致。');
