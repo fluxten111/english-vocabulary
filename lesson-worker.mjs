@@ -16,8 +16,10 @@ function allowedOrigin(env){
 function basicConfig(env,{binding=true}={}){
  if(env.LESSON_GENERATION_ENABLED!=='true'||env.LESSON_ADMISSION_APPROVED!=='true'||env.MW_AUTOMATIC_QUERIES_APPROVED!=='true'||env.MW_RETENTION_APPROVED!=='true'||binding&&typeof env.LESSONS?.getByName!=='function'||typeof env.QUOTA?.getByName!=='function')throw Error('UNCONFIGURED');
  if(typeof env.LESSON_ACCESS_TOKEN!=='string'||!/^[A-Za-z0-9_-]{43,128}$/.test(env.LESSON_ACCESS_TOKEN)||!['MW_API_KEY','QWEN_API_KEY'].every(key=>typeof env[key]==='string'&&env[key].length>0&&env[key].length<=512&&!/\s/.test(env[key])))throw Error('UNCONFIGURED');
+ const ceiling=env.LESSON_TOTAL_BUDGET_NANO??'1250000000';
+ if(!['1250000000','2250000000'].includes(ceiling))throw Error('UNCONFIGURED');
  const baseline=env.LESSON_INITIAL_EXPOSURE_NANO;
- if(typeof baseline!=='string'||!/^(?:0|[1-9]\d*)$/.test(baseline)||!Number.isSafeInteger(Number(baseline))||Number(baseline)>1250000000)throw Error('UNCONFIGURED');
+ if(typeof baseline!=='string'||!/^(?:0|[1-9]\d*)$/.test(baseline)||!Number.isSafeInteger(Number(baseline))||Number(baseline)>Number(ceiling))throw Error('UNCONFIGURED');
  let endpoint;try{endpoint=new URL(env.QWEN_BASE_URL);}catch{throw Error('UNCONFIGURED');}
  if(endpoint.protocol!=='https:'||endpoint.username||endpoint.password||endpoint.port||endpoint.search||endpoint.hash||!/^[a-zA-Z0-9-]+\.cn-beijing\.maas\.aliyuncs\.com$/.test(endpoint.hostname)||!/^\/compatible-mode\/v1\/?$/.test(endpoint.pathname))throw Error('UNCONFIGURED');
  let privateJwk,publicJwk;try{
@@ -28,7 +30,7 @@ function basicConfig(env,{binding=true}={}){
  }catch{throw Error('UNCONFIGURED');}
  if(env.LESSON_SINGLE_PLUS_REVIEW_ENABLED==='true'&&env.LESSON_PLUS_REVIEW_APPROVED!=='true')throw Error('UNCONFIGURED');
  if(env.LESSON_PLUS_GENERATION_APPROVED==='true'&&env.LESSON_PLUS_REVIEW_APPROVED!=='true')throw Error('UNCONFIGURED');
- return {origin:allowedOrigin(env),accessToken:env.LESSON_ACCESS_TOKEN,mwKey:env.MW_API_KEY,initialExposureNano:Number(baseline),privateJwk,publicJwk,revise:env.LESSON_REVISION_ENABLED==='true',qwen:{apiKey:env.QWEN_API_KEY,baseUrl:endpoint.href,model:SAMPLE_MODEL,reviewThinking:env.LESSON_REVIEW_THINKING_ENABLED==='true',plusReviewApproved:env.LESSON_PLUS_REVIEW_APPROVED==='true',singlePlusReview:env.LESSON_SINGLE_PLUS_REVIEW_ENABLED==='true',plusGenerationApproved:env.LESSON_PLUS_GENERATION_APPROVED==='true'}};
+ return {origin:allowedOrigin(env),accessToken:env.LESSON_ACCESS_TOKEN,mwKey:env.MW_API_KEY,initialExposureNano:Number(baseline),ceilingNano:Number(ceiling),privateJwk,publicJwk,revise:env.LESSON_REVISION_ENABLED==='true',qwen:{apiKey:env.QWEN_API_KEY,baseUrl:endpoint.href,model:SAMPLE_MODEL,reviewThinking:env.LESSON_REVIEW_THINKING_ENABLED==='true',plusReviewApproved:env.LESSON_PLUS_REVIEW_APPROVED==='true',singlePlusReview:env.LESSON_SINGLE_PLUS_REVIEW_ENABLED==='true',plusGenerationApproved:env.LESSON_PLUS_GENERATION_APPROVED==='true'}};
 }
 export function authorized(request,token){
  const value=request.headers.get('Authorization')||'',expected='Bearer '+token;let mismatch=value.length^expected.length;
@@ -81,7 +83,7 @@ export class LessonCoordinator {
   this.configDigest=fingerprint;
   this.runtime=(async()=>{
    const privateKey=await signingKey(config);
-   const gate=createDurablePaidGate(this.storage,{initialExposureNano:config.initialExposureNano,plusGenerationApproved:config.qwen.plusGenerationApproved});await gate.snapshot();
+   const gate=createDurablePaidGate(this.storage,{initialExposureNano:config.initialExposureNano,ceilingNano:config.ceilingNano,plusGenerationApproved:config.qwen.plusGenerationApproved});await gate.snapshot();
    const store=createDurableLessonStore(this.storage),reviewVersion=reviewProtocolVersion(config.qwen),generationVersion=generationProtocolVersion(config.qwen),generationModel=generationModelFor(config.qwen);
    const paid=async(kind,input,signal,call)=>{
     const model=kind==='generate'?generationModel:reviewModelFor(input,config.qwen);

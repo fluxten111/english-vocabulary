@@ -47,6 +47,39 @@ test('durable Plus generation needs its own explicit approval and remains charge
  const restarted=createDurablePaidGate(storage,{initialExposureNano:0,plusGenerationApproved:true});await restarted.run('generate',()=>assert.fail('duplicate charge'),{operationKey,model:plusModel});assert.equal(calls,1);
  const snapshot=await restarted.snapshot();assert.equal(snapshot.knownNano,6000000);assert.equal(snapshot.receipts[0].kind,'generate');assert.equal(snapshot.receipts[0].model,plusModel);
 });
+test('an owner-configured budget extension preserves the default cap and existing exposure',async()=>{
+ const storage=new MemoryStorage(),operationKey='d'.repeat(64);let calls=0;
+ const call=async reserve=>{await reserve(.1);calls++;return {usage:{costCny:.006},text:'budget test'};};
+ const original=createDurablePaidGate(storage,{initialExposureNano:1200000000,plusGenerationApproved:true});
+ await assert.rejects(()=>original.run('generate',call,{operationKey,model:plusModel}),/BUDGET_EXHAUSTED/);assert.equal(calls,0);
+ const extended=createDurablePaidGate(storage,{initialExposureNano:1200000000,plusGenerationApproved:true,ceilingNano:2250000000});
+ await extended.run('generate',call,{operationKey,model:plusModel});const snapshot=await extended.snapshot();
+ assert.equal(snapshot.initialExposureNano,1200000000);assert.equal(snapshot.knownNano,6000000);assert.equal(snapshot.ceilingNano,2250000000);
+ assert.equal((await original.snapshot()).ceilingNano,1250000000,'the default never rises implicitly');
+ await extended.run('generate',call,{operationKey,model:plusModel});assert.equal(calls,1);
+ for(const ceilingNano of [0,1250000001,2250000001,NaN])assert.throws(()=>createDurablePaidGate(storage,{initialExposureNano:0,ceilingNano}),/INVALID_BUDGET/);
+});
+test('a higher configured ceiling never clears an unknown paid receipt',async()=>{
+ const storage=new MemoryStorage(),original=createDurablePaidGate(storage,{initialExposureNano:0,plusGenerationApproved:true});
+ await assert.rejects(()=>original.run('generate',async reserve=>{await reserve(.1);throw Error('SYNTHETIC_NETWORK_FAILURE');},{operationKey:'e'.repeat(64),model:plusModel}),/GENERATION_BLOCKED/);
+ const extended=createDurablePaidGate(storage,{initialExposureNano:0,ceilingNano:2250000000,plusGenerationApproved:true});
+ await assert.rejects(()=>extended.run('generate',()=>assert.fail('unknown risk must block'),{operationKey:'f'.repeat(64),model:plusModel}),/GENERATION_BLOCKED/);
+ const snapshot=await extended.snapshot();assert.equal(snapshot.unknownNano,100000000);assert.equal(snapshot.receipts.length,1);assert.equal(snapshot.status,'blocked');
+});
+test('only owner environment configuration can extend the cloud budget',async()=>{
+ const flags={LESSON_PLUS_GENERATION_APPROVED:'true',LESSON_PLUS_REVIEW_APPROVED:'true',LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true'};
+ const t=await fixture({baseline:'1200000000',flags});
+ const original=t.request(),body=await original.clone().json();body.ceilingNano=2250000000;body.LESSON_TOTAL_BUDGET_NANO='2250000000';
+ assert.equal((await createLessonWorker().fetch(new Request(original,{body:JSON.stringify(body)}),t.env)).status,429);
+ assert.equal(t.calls.length,1,'only the dictionary was called; body cannot raise the cap');
+ for(const limit of ['','0','2.25','2250000001',2250000000]){
+  const invalid=await fixture({flags:{LESSON_TOTAL_BUDGET_NANO:limit}});assert.equal((await invalid.send()).status,503);assert.equal(invalid.doCalls,0);assert.equal(invalid.calls.length,0);
+ }
+ const approved=await fixture({baseline:'1200000000',flags:{...flags,LESSON_TOTAL_BUDGET_NANO:'2250000000'},provider:async input=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(input.auditMode?{verdict:'approved',issues:[],checkedFields:input.fieldPaths}:lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}})});
+ assert.equal((await (await approved.send()).json()).status,'ready');
+ const snapshot=await createDurablePaidGate(approved.storage,{initialExposureNano:1200000000,ceilingNano:2250000000}).snapshot();
+ assert.equal(snapshot.ceilingNano,2250000000);assert.equal(snapshot.initialExposureNano,1200000000);assert.equal(snapshot.receipts.length,2);
+});
 const lesson={status:'candidate',reasonZh:'',word:'ice',targetSense:'frozen water',partOfSpeech:'noun',cueEn:'Frozen water.',definitionEn:'Water that is frozen.',definitionZh:'冰',examples:[{en:'The ice melted.',zh:'冰化了。'},{en:'Put ice in the glass.',zh:'往杯里放冰。'},{en:'There is ice outside.',zh:'外面有冰。'}],usage:[{en:'a piece of ice',zh:'一块冰'}],forms:[],confusion:[],explanationZh:'通常不可数，可用量词计数。'};
 const dictionary=[{meta:{id:'ice'},hwi:{hw:'ice',prs:[{ipa:'aɪs',sound:{audio:'ice00001'}}]},fl:'noun',def:[{sseq:[[['sense',{sn:'1',dt:[['text','frozen water'],['vis',[{t:'Ice covered the lake.'}]]]}]]]}]}];
 const chinesePaths=['definitionZh','examples[0].zh','examples[1].zh','examples[2].zh','usage[0].zh','explanationZh'];
