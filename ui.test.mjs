@@ -1,4 +1,5 @@
 import {lessonDetailMarkup} from './lesson-detail.mjs';
+import {createGenerationLogin} from './generation-login.mjs';
 import {createInputChecker,inspectInput} from './spelling.mjs';
 import * as feedback from './sentence-feedback.mjs';
 import {createRecorder} from './recording.mjs';
@@ -15,7 +16,7 @@ import {createPlayback} from './media.mjs';
 import {reviewedLessons as catalogLessons} from './review-catalog.mjs';
 const actualInputCheck=createInputChecker({fetcher:async()=>new Response(fs.readFileSync(new URL('./assets/spelling-en-us.txt',import.meta.url),'utf8'))});
 const settle=async()=>{for(let i=0;i<15;i++)await new Promise(setImmediate)};
-async function setup({recalledReviewIds=[],textOnly=false,phase='sound',lessonForm,secondMissing=false,allMissing=false,capturePendingAudit=false,backfillFirst=false,lookup,mediaDevices,mediaRecorder,auditDelayMs=0,feedbackService=null,inputChecker=null,audioPlay=null,hidden=false,autoFlushPlayback=true}={}){
+async function setup({sessionStorageBlocked=false,loginService=null,recalledReviewIds=[],textOnly=false,phase='sound',lessonForm,secondMissing=false,allMissing=false,capturePendingAudit=false,backfillFirst=false,lookup,mediaDevices,mediaRecorder,auditDelayMs=0,feedbackService=null,inputChecker=null,audioPlay=null,hidden=false,autoFlushPlayback=true}={}){
   const db=core.fresh();core.createBatch(db,`${lessonForm||'worda'},wordb`,'TEST ONLY');const reviews=[];
   const contents=[];
   for(const [i,w]of db.words.entries()){
@@ -24,7 +25,7 @@ async function setup({recalledReviewIds=[],textOnly=false,phase='sound',lessonFo
     reviews.push({id:c.reviewId,version:c.reviewVersion,reviewedBy:'test',reviewedAt:'2026-10-28T00:00:00Z',normalizedForm:w.normalized,provider:'merriam-webster/learners',entryId:c.entryId,senseId:c.senseId,accent:'US',digest:await content.contentDigest(c)});
   }
   db.sessions[0].phase=phase;if(phase.endsWith('Retry'))db.sessions[0].queue=db.words.map(w=>w.id);
-  const nodes=new Map, audios=[],ownAudios=[],mediaTimers=new Map,scrolls=[],anchors=[];let mediaTimer=0;let rootWrites=0, stored=JSON.stringify(db), preparer;
+  const nodes=new Map, audios=[],ownAudios=[],mediaTimers=new Map,scrolls=[],anchors=[],authLocal=new Map(),authSession=new Map();let mediaTimer=0;let rootWrites=0, stored=JSON.stringify(db), preparer;
   const make=key=>{let html='',ownText='';return{key,children:[],listeners:new Map(),dataset:{},value:'',disabled:false,get textContent(){return ownText},set textContent(v){ownText=v;this.children=[]},
     get innerHTML(){return html},set innerHTML(value){html=value;
       // Replaced DOM descendants must not remain findable as live controls.
@@ -43,7 +44,9 @@ async function setup({recalledReviewIds=[],textOnly=false,phase='sound',lessonFo
   const mockFetch=async(url,options)=>{if(url.endsWith('/health'))return new Response(JSON.stringify({configured:true,qualityApproved:true}));const pending=feedbackService(JSON.parse(options.body),options);reportStarted();return new Response(JSON.stringify(await pending));};
   const ctx=vm.createContext({...core,...content,...feedback,sentenceFeedbackConfig:{enabled:!!feedbackService,apiBase:feedbackService?'https://feedback.test':''},createFeedbackClient:options=>feedback.createFeedbackClient({...options,fetcher:mockFetch}),fetch:mockFetch,feedbackRequest:async(...args)=>{if(feedbackService)await new Promise(resolve=>setTimeout(resolve,++feedbackHashCalls===1?20:100));return feedback.feedbackRequest(...args);},AbortController,console,document,structuredClone,
     checkReviewedContent:async(...args)=>{if(auditDelayMs)await new Promise(resolve=>setTimeout(resolve,auditDelayMs));return content.checkReviewedContent(...args)},
-    localStorage:{getItem:()=>stored,setItem:(k,v)=>stored=v},location:{hash:'#home'},
+    localStorage:{getItem:k=>k==='vocab-v01'?stored:authLocal.get(k)??null,setItem:(k,v)=>k==='vocab-v01'?stored=v:authLocal.set(k,v),removeItem:k=>{assert.notEqual(k,'vocab-v01');authLocal.delete(k);}},
+    sessionStorage:{getItem:k=>authSession.get(k)??null,setItem:(k,v)=>authSession.set(k,v),removeItem:k=>authSession.delete(k)},
+    createGenerationLogin:(cfg,options)=>createGenerationLogin(cfg,{...options,fetcher:async(url,opts)=>loginService?loginService(url,opts):Response.json({code:'LOGIN_UNAVAILABLE'},{status:503})}),location:{hash:'#home'},
     window:{scrollX:0,scrollY:0,addEventListener(){},scrollTo(x,y){scrolls.push([x,y]);this.scrollX=x;this.scrollY=y;}},URL,Blob,createInputChecker:()=>inputChecker||actualInputCheck,inspectInput,setTimeout,clearTimeout,setInterval:()=>0,
     navigator:{mediaDevices:mediaDevices||{getUserMedia:async()=>{throw Error('denied')}}},
     createRecorder:options=>createRecorder({...options,getStream:()=>ctx.navigator.mediaDevices.getUserMedia({audio:true}),createMediaRecorder:stream=>new ctx.MediaRecorder(stream),makeUrl:()=>'blob:test-only',revokeUrl:()=>{},createAudio:url=>{const a={url,pause(){},play:()=>Promise.resolve()};ownAudios.push(a);return a;}}),
@@ -56,6 +59,7 @@ async function setup({recalledReviewIds=[],textOnly=false,phase='sound',lessonFo
     },
     createPreparer:options=>(preparer=content.createPreparer(options))
   });
+  if(sessionStorageBlocked)Object.defineProperty(ctx,'sessionStorage',{get(){throw Error('TEST blocked session storage');}});
   const source=fs.readFileSync(new URL('./app.mjs',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/^void auditStoredContent\(\);$/m,'globalThis.__startupAudit = auditStoredContent();');
   // Capture the actual feedback task, including hashing; do not guess event-loop speed.
   vm.runInContext(source+'\nconst __actualFeedback=checkSentence;globalThis.__feedbackTasks=[];checkSentence=(...args)=>{const task=__actualFeedback(...args);__feedbackTasks.push(task);return task;};',ctx);let pendingAuditHtml=null;if(capturePendingAudit){vm.runInContext('active=db.sessions[0].id;render()',ctx);pendingAuditHtml=nodes.get('#lesson').innerHTML;}await ctx.__startupAudit;await settle();
@@ -67,6 +71,29 @@ async function setup({recalledReviewIds=[],textOnly=false,phase='sound',lessonFo
   const mountPreparation=batchId=>{const box=make('preparation');box.dataset.preparation=batchId;box.querySelector=()=>null;document.querySelectorAll=selector=>selector==='[data-preparation]'?[box]:[];return box;};
   return{click,mountPreparation,stored:()=>JSON.parse(stored),ctx,nodes,audios,ownAudios,db,contents,pendingAuditHtml,reviews,button,scrolls,anchors,advancePlayback,feedbackStarted,feedbackDone:()=>Promise.all(ctx.__feedbackTasks),element:pred=>{const walk=n=>pred(n)?n:(n.children||[]).map(walk).find(Boolean);return walk(nodes.get('#lesson'));},get preparer(){return preparer},get rootWrites(){return rootWrites},state:()=>JSON.parse(vm.runInContext('JSON.stringify(db)',ctx)),run:code=>{const value=vm.runInContext(code,ctx);flushPlayback();return value}};
 }
+test('blocked optional session storage does not prevent the original lesson from loading',async()=>{
+ const t=await setup({sessionStorageBlocked:true,phase:'teach'});assert.match(t.element(n=>n.className==='lesson-content').innerHTML,/Test definition\./);assert.equal(t.state().sessions[0].phase,'teach');assert.equal(t.state().words.length,2);assert.equal(t.run('generationLogin.getToken()'),'');
+});
+test('password login and logout use simple input, keep secrets out of the lesson backup and leave all learning records unchanged',async()=>{
+ const calls=[],token='A'.repeat(43),t=await setup({loginService:async(url,opts)=>{calls.push({url,opts});return Response.json(url.endsWith('/logout')?{loggedOut:true}:{token,expiresAt:Date.now()+3600000});}}),before=t.state();
+ t.ctx.document.querySelector('#generationAccess').value='TEST-ONLY-password';t.ctx.document.querySelector('#rememberGenerationLogin').checked=true;
+ await t.ctx.document.querySelector('#generationLoginForm').onsubmit({preventDefault(){}});
+ assert.equal(t.run('generationLogin.getToken()'),token);assert.equal(t.nodes.get('#generationAccess').value,'');assert.equal(t.nodes.get('#generationLoginForm').hidden,true);assert.match(t.nodes.get('#generationAccessStatus').textContent,/已登录/);assert.deepEqual(t.state(),before);
+ assert(!t.stored().words.some(w=>JSON.stringify(w).includes(token)));assert.equal(calls.length,1);
+ await t.nodes.get('#logoutGenerationLogin').onclick();assert.equal(t.run('generationLogin.getToken()'),'');assert.equal(t.nodes.get('#generationLoginForm').hidden,false);assert.deepEqual(t.state(),before);
+});
+for(const status of [200,503])test('a slow old logout response cannot overwrite the successful status of a newer login: '+status,async()=>{
+ let resolveLogout,count=0;const t=await setup({loginService:async url=>url.endsWith('/logout')?new Promise(r=>{resolveLogout=r;}):Response.json({token:(++count===1?'A':'B').repeat(43),expiresAt:Date.now()+3600000})});
+ const form=t.ctx.document.querySelector('#generationLoginForm'),field=t.ctx.document.querySelector('#generationAccess');field.value='TEST-ONLY-password';await form.onsubmit({preventDefault(){}});
+ const pending=t.nodes.get('#logoutGenerationLogin').onclick();field.value='TEST-ONLY-password';await form.onsubmit({preventDefault(){}});assert.equal(t.run('generationLogin.getToken()'),'B'.repeat(43));
+ resolveLogout(Response.json(status===200?{loggedOut:true}:{code:'LOGIN_UNAVAILABLE'},{status}));await pending;assert.match(t.nodes.get('#generationAccessStatus').textContent,/已登录/);assert.equal(t.nodes.get('#generationLoginForm').hidden,true);
+});
+test('a slow old logout response cannot hide the password error from a newer login attempt',async()=>{
+ let resolveLogout,count=0;const t=await setup({loginService:async url=>url.endsWith('/logout')?new Promise(r=>{resolveLogout=r;}):++count===1?Response.json({token:'A'.repeat(43),expiresAt:Date.now()+3600000}):Response.json({code:'LOGIN_FAILED'},{status:401})});
+ const form=t.ctx.document.querySelector('#generationLoginForm'),field=t.ctx.document.querySelector('#generationAccess');field.value='TEST-ONLY-password';await form.onsubmit({preventDefault(){}});
+ const pending=t.nodes.get('#logoutGenerationLogin').onclick();field.value='TEST-ONLY-wrong';await form.onsubmit({preventDefault(){}});assert.match(t.nodes.get('#generationAccessStatus').textContent,/密码不正确/);
+ resolveLogout(Response.json({loggedOut:true}));await pending;assert.match(t.nodes.get('#generationAccessStatus').textContent,/密码不正确/);assert.equal(t.run('generationLogin.getToken()'),'');
+});
 test('a verified recall blocks learning without automatic payment and explicitly replaces only the recalled material',async()=>{
  const requested=[];const t=await setup({recalledReviewIds:['review-0'],lookup:async(word,args,contents,reviews)=>{
   requested.push(word.normalized);const next={...contents[0],reviewId:'corrected-review',definition:'An independently corrected meaning.'};

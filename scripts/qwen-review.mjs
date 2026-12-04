@@ -1,7 +1,7 @@
 import {SAMPLE_MODEL,RESERVATION_CNY} from './q3b-qwen.mjs';
 import {contentDigest} from '../content.mjs';
 import {reviewDictionary,reviewFields,translationFields,reviewRequestDigest,checkFocusedReview,validBackTranslations} from './semantic-review.mjs';
-export const REVIEW_PROMPT_VERSION='20261204.5';
+export const REVIEW_PROMPT_VERSION='20261204.6';
 export const PLUS_REVIEW_MODEL='qwen3.7-plus-2026-05-26';
 export function reviewModelFor(input,config){
  if(config?.plusReviewApproved!==undefined&&typeof config.plusReviewApproved!=='boolean')throw Error('INVALID_REVIEW_MODE');
@@ -89,6 +89,13 @@ const tasks={
  Compare claimed boundaries against EVERY selected dictionary example: do not exclude a category
  already demonstrated there, or invent natural/manufactured/context restrictions on the definition.
  Other-sense idioms/metaphors are not evidence for teaching this selected sense.
+ Independently test each defining attribute in cueEn, definitionZh and explanationZh: does the
+ selected definition REQUIRE that origin, formation method, management or setting, or is it only
+ a typical scene? Test whether a human-created or managed instance can still satisfy the exact
+ definition. Reject a false necessary attribute even without the words only/always; for example,
+ stating an object's natural formation as its definition excludes valid manufactured instances.
+ Do not reject an explicitly scoped typical example or a true property required by the definition.
+ No dictionary examples means no evidence for added restrictions, not permission to invent them.
  For EACH usage pair explicitly locate the target word's subject/object or modifier role and compare
  it with the Chinese grammatical claim. A word after the verb cannot demonstrate a claimed
  subject-before-verb pattern. Check word order, who acts on whom, and active/passive voice.
