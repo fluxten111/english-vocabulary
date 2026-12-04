@@ -1,5 +1,20 @@
 # english-vocabulary project rules
 
+## Mandatory collaboration, issue memory and MD handoff
+
+- Current instruction (2026-12-04): the user explicitly resumed the original V0.1.2 correction and authorized completing it, merging and publishing the original website. Continue V012-Q1–Q5 on PR10; verify real generation, detailed lessons, existing legacy upgrades and preview/production parity, then merge/deploy within this scope without another start/merge request. Preserve all review gates, original CNY1.25 exposure and history. GOV-Q1 governance edits alone do not mean the product is fixed; V0.1.3 remains unopened.
+- Before acting, read the project's current reading index, version-independent collaboration protocol, current issue/round ledger and approved product MD. Treat older MDs as history or inherited protections, not a reset of goals, permissions or communication rules. Future MD4/MD5 handoffs retain this protocol, issue IDs, unresolved work, actual review history, data/API protections and budget history.
+- Start each response by briefly explaining the user's request/correction and its effect on the complete active objective. Register user product/manual-test/AI-behavior feedback as Q issues; CI/Codex/independent findings as R issues. Use version/task/PR prefixes to preserve older IDs. Write review iterations as “第1轮/第2轮”, separately from issue numbers and the original manual R1–R8 test numbers. Keep the unique current ledger in the existing project version log, not per-round reports.
+- Each issue records source/evidence, actual and expected behavior, confirmed/risk/suggestion, product version/MD clause, current versus future scope, user authorization, completion criteria, parent/duplicate links, cause/plan, status and verification. Future deferral requires the user's decision; a current promised defect cannot silently move to the next version. Retain all unresolved issues across chats and rounds.
+- Freeze the complete approved objective and its necessary conditions before implementation. Internal steps cannot become separate deliveries without agreement; separately deliverable/acceptable phases need user agreement. A completed child does not complete its parent while any necessary child is failed, blocked, untested or paused. “Focus on old-feature regression” adds checks; it never removes new features, old-data upgrades or preview/production parity.
+- During work say which Q/R is being addressed, what it means, the cause/solution, impact/protections, evidence and remaining work. Continue authorized fixes; ask clearly only for genuinely missing decisions. Do not end with only “a problem was found” or send known-broken output as a completed product. User-requested intermediate previews must be clearly limited, with unresolved IDs.
+- Every PR delivery shows ALL actual rounds, fixed SHA, CI status/link/scope, Codex and independent review status/link/scope, R findings, causes, actual fixes, retest evidence and remaining items. Report the full history, not only the final green check. Keep original review IDs. Explain any test changes and their requirement basis; never remove/weaken assertions, skip checks, strip semantic fields or hand-edit samples to manufacture green results.
+- Provide the actual preview link, prepared isolated data and numbered operation/expected-result/developer-result/untested table in the same delivery. Development owns code diagnosis/repair and basic checks; user experience testing is complementary. Do not make the user create test fixtures or act as the first code debugger.
+- Before merging verify preview and production frontend/backend versions, flags, routes, auth, trust key, storage, content upgrade and cache/financial handoff; only safe credential-presence metadata. Test uncached real generation and existing legacy data upgrade, then related old features. After merge provide the original production URL and the current-version core test table plus regression checks. CI, hashes, merge and deployment are distinct from real production capability.
+- Do not create another PR to reset rounds or turn an existing authorized repair into a new user task. Prefer continuing an open PR; explain when a closed PR requires a corrective carrier, preserve the objective/approval context, and never use the carrier as a completion claim. Pause instructions override execution of earlier merge approvals until resumed.
+- Durable project files are the memory source; do not promise infallible cross-chat/model memory. The existing eighteen-item self-audit G01–G18 retains its original mapping; writing rules only implements governance measures, not proof that product defects or future behavior are solved.
+- Apply the user's latest Token preferences and give advance notice when a stated target is expected to be exceeded; state when weekly usage is not observable. API monetary authorization remains separate. Inventory existing API/secret reuse before asking for setup; do not ask to re-register or replace a working key without evidence.
+
 ## Complete version delivery and preview/production parity
 
 - 2026-12-04用户判定本次V0.1.2交付失败、评分5/10；R1—R8旧功能回归通过，仅证明旧功能。必须在同一纠正任务内补齐正式站新词按需生成、基础/详细讲解及旧词同模式升级，沿用文字版不显示旧图片，保护词典/DeepSeek、网址、词表ID/学习位置/首次及真实历史。问题1和3同为新词生成失败，保留原反馈但根因不重复计完成数。
@@ -10,7 +25,7 @@
 - 不覆盖或清空正式学习记录来升级教材；原材料/费用/失败证据保留，新材料经核对再替换内容且可追溯。旧图片可不再显示，但不删除历史来源或破坏旧备份。仍保留现有PR审批、CI/独立/Codex Review、费用和项目日志规则；不创建额外报告。
 
 
-## Current approved milestone — 2026-11-30
+## Historical approved milestones — current execution state is above
 
 - 2026-12-03最新交付安排：用户要求在未合并PR内提供可操作审核版，暂时使用Plus生成和审核；人工通过并明确说合并后再合并部署，合并后再核对正式站旧功能，模型降费/更换后置。此项扩展先前三词试验到本次功能审核预览，不授权提前合并/部署，不扩大原1.25元测试总额。提前完成受影响旧功能回归、隔离测试数据和真实入口核验，提供聊天测试表；不让用户手工准备词表。预置教材须独立核对，AI修订标实际来源、原稿/费用不覆盖；通用模型误判如实列为未解决，不能冒称全部词准确率通过或把测试数据当全自动能力证明。
 
