@@ -30,3 +30,20 @@ test('a stale denied request cannot sign out a newer login; logout cannot be und
  await a.login(password,false);await a.login(password,false);a.invalidate(token);assert.equal(a.getToken(),'B'.repeat(43));a.invalidate('B'.repeat(43));assert.equal(a.getToken(),'');
  const b=createGenerationLogin(config,{local,session,now:()=>100000,fetcher:()=>new Promise(r=>{resolve=r;})});const pending=b.login(password,false);await b.logout();resolve(Response.json({token,expiresAt:200000}));await assert.rejects(()=>pending);assert.equal(b.getToken(),'');assert.equal(session.getItem(AUTH_STORAGE_KEY),null);
 });
+test('stale denial, expiry and logout in one tab preserve another tab newer remembered login',async()=>{
+ for(const action of ['denial','expiry','logout']){
+  const local=memory();let time=100000;
+  const make=(letter,ttl)=>createGenerationLogin(config,{local,session:memory(),now:()=>time,fetcher:async url=>Response.json(url.endsWith('/logout')?{loggedOut:true}:{token:letter.repeat(43),expiresAt:time+ttl})});
+  const old=make('A',100000);await old.login(password,true);const newer=make('B',200000);await newer.login(password,true);const saved=local.getItem(AUTH_STORAGE_KEY);
+  if(action==='denial')old.invalidate('A'.repeat(43));else if(action==='expiry'){time+=100000;assert.equal(old.getToken(),'');}else await old.logout();
+  assert.equal(local.getItem(AUTH_STORAGE_KEY),saved,action);assert.equal(make('C',200000).getToken(),'B'.repeat(43),action);assert.equal(local.getItem('vocab-v01'),'TEST original learning data');
+ }
+});
+test('remembered login tolerates a bounded server clock lead but still rejects an excessive expiry',async()=>{
+ const time=1000000;
+ for(const skew of [-60000,60000]){const local=memory(),session=memory();
+  const a=createGenerationLogin(config,{local,session,now:()=>time,fetcher:async()=>Response.json({token,expiresAt:time+skew+7*86400000})});
+  await a.login(password,true);assert.equal(a.getToken(),token);assert.equal(createGenerationLogin(config,{local,session:memory(),now:()=>time}).getToken(),token);
+ }
+ const bad=createGenerationLogin(config,{local:memory(),session:memory(),now:()=>time,fetcher:async()=>Response.json({token,expiresAt:time+7*86400000+6*60000})});await assert.rejects(()=>bad.login(password,true));assert.equal(bad.getToken(),'');
+});

@@ -14,6 +14,7 @@ const checkInput=createInputChecker();
 let inputCheckVersion=0,inputCheckController=null;
 function loginStorage(kind){try{return kind==='local'?localStorage:sessionStorage;}catch{return undefined;}}
 const generationLogin=createGenerationLogin(contentConfig,{local:loginStorage('local'),session:loginStorage('session'),onChange:()=>paintGenerationLogin()});
+let generationLoginUiEpoch=0;
 let db=fresh(),active=null,resumeId=null,draft='',inputOriginal=null,inputSourceLocked=false,name='',preview=null,incoming=null,loadFailed=false,filter='all';
 let pageEpoch=0,mediaControls=null,recordControls=null,pronunciationControls=null,waitingControls=null,lastRenderedPosition=null,teachingAutoplayOwner=null;
 const checkedContent=new Map(),pendingContentUpgrades=new Map();
@@ -524,12 +525,12 @@ function paintGenerationLogin(message){
 }
 $('#generationLoginForm').onsubmit=async event=>{
  event.preventDefault();const field=$('#generationAccess'),remember=$('#rememberGenerationLogin'),button=$('#setGenerationAccess');
- if(button.disabled)return;field.disabled=remember.disabled=button.disabled=true;
- try{const result=await generationLogin.login(field.value,remember.checked===true);field.value='';paintGenerationLogin(result.saved?'已登录，刷新后无需重新输入密码。':'已登录，但浏览器未能保存登录状态；刷新后请重新登录。');}
- catch(error){paintGenerationLogin(({LOGIN_FAILED:'密码不正确，请重试。',LOGIN_RATE_LIMIT:'尝试次数较多，请15分钟后再试。',INVALID_LOGIN:'请输入8至128个字符的网站密码。',CANCELLED:'本次登录已取消。'})[error.code]||'暂时无法登录，请稍后重试。');}
+ if(button.disabled)return;const ticket=++generationLoginUiEpoch;field.disabled=remember.disabled=button.disabled=true;paintGenerationLogin('正在登录…');
+ try{const result=await generationLogin.login(field.value,remember.checked===true);field.value='';if(ticket===generationLoginUiEpoch)paintGenerationLogin(result.saved?'已登录，刷新后无需重新输入密码。':'已登录，但浏览器未能保存登录状态；刷新后请重新登录。');}
+ catch(error){if(ticket===generationLoginUiEpoch)paintGenerationLogin(({LOGIN_FAILED:'密码不正确，请重试。',LOGIN_RATE_LIMIT:'尝试次数较多，请15分钟后再试。',INVALID_LOGIN:'请输入8至128个字符的网站密码。',CANCELLED:'本次登录已取消。'})[error.code]||'暂时无法登录，请稍后重试。');}
  finally{field.disabled=remember.disabled=button.disabled=false;}
 };
-$('#logoutGenerationLogin').onclick=async()=>{const result=await generationLogin.logout();paintGenerationLogin(result.revoked?'已退出登录。':'已退出此设备，网络暂未确认退出；你可以稍后重新登录。');};
+$('#logoutGenerationLogin').onclick=async()=>{const ticket=++generationLoginUiEpoch,result=await generationLogin.logout();if(ticket===generationLoginUiEpoch&&!generationLogin.getToken())paintGenerationLogin(result.revoked?'已退出登录。':'本页已退出，网络暂未确认退出；你可以稍后重新登录。');};
 paintGenerationLogin();
 render();
 void probeSentenceFeedback();

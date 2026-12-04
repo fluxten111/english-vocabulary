@@ -3,9 +3,16 @@ export const AUTH_STORAGE_KEY='cijian-generation-login-v1';
 const fail=code=>Object.assign(Error(code),{code});
 export function createGenerationLogin(config,{fetcher=fetch,local,session,now=Date.now,onChange=()=>{}}={}){
  let active=null,epoch=0,pending=null;
- const valid=row=>row?.schema===1&&row.apiBase===config.apiBase&&typeof row.token==='string'&&/^[A-Za-z0-9_-]{43}$/.test(row.token)&&Number.isSafeInteger(row.expiresAt)&&row.expiresAt>now()&&row.expiresAt<=now()+7*86400000;
- function remove(){for(const store of [local,session])try{store?.removeItem(AUTH_STORAGE_KEY);}catch{}}
- function forget(){active=null;remove();onChange();}
+ // Small device/server clock differences must not reject a correct remembered
+ // login. The server still enforces the actual session expiry before any spend.
+ const valid=row=>row?.schema===1&&row.apiBase===config.apiBase&&typeof row.token==='string'&&/^[A-Za-z0-9_-]{43}$/.test(row.token)&&Number.isSafeInteger(row.expiresAt)&&row.expiresAt>now()&&row.expiresAt<=now()+7*86400000+5*60000;
+ function remove(token){for(const store of [local,session])try{
+  const text=store?.getItem(AUTH_STORAGE_KEY);if(!text)continue;
+  if(token!==undefined){const row=JSON.parse(text);if(row?.token!==token||row.apiBase!==config.apiBase)continue;}
+  // Do not let an old tab delete a row replaced while it was reading storage.
+  if(store.getItem(AUTH_STORAGE_KEY)===text)store.removeItem(AUTH_STORAGE_KEY);
+ }catch{}}
+ function forget(){const token=active?.token;active=null;if(token)remove(token);onChange();}
  for(const store of [session,local])try{const text=store?.getItem(AUTH_STORAGE_KEY);if(text&&text.length<=2048){const row=JSON.parse(text);if(valid(row)){active=row;break;}}if(text)store.removeItem(AUTH_STORAGE_KEY);}catch{}
  function getToken(){if(active&&!valid(active))forget();return active?.token||'';}
  function endpoint(path){

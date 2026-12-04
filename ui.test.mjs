@@ -82,6 +82,18 @@ test('password login and logout use simple input, keep secrets out of the lesson
  assert(!t.stored().words.some(w=>JSON.stringify(w).includes(token)));assert.equal(calls.length,1);
  await t.nodes.get('#logoutGenerationLogin').onclick();assert.equal(t.run('generationLogin.getToken()'),'');assert.equal(t.nodes.get('#generationLoginForm').hidden,false);assert.deepEqual(t.state(),before);
 });
+for(const status of [200,503])test('a slow old logout response cannot overwrite the successful status of a newer login: '+status,async()=>{
+ let resolveLogout,count=0;const t=await setup({loginService:async url=>url.endsWith('/logout')?new Promise(r=>{resolveLogout=r;}):Response.json({token:(++count===1?'A':'B').repeat(43),expiresAt:Date.now()+3600000})});
+ const form=t.ctx.document.querySelector('#generationLoginForm'),field=t.ctx.document.querySelector('#generationAccess');field.value='TEST-ONLY-password';await form.onsubmit({preventDefault(){}});
+ const pending=t.nodes.get('#logoutGenerationLogin').onclick();field.value='TEST-ONLY-password';await form.onsubmit({preventDefault(){}});assert.equal(t.run('generationLogin.getToken()'),'B'.repeat(43));
+ resolveLogout(Response.json(status===200?{loggedOut:true}:{code:'LOGIN_UNAVAILABLE'},{status}));await pending;assert.match(t.nodes.get('#generationAccessStatus').textContent,/已登录/);assert.equal(t.nodes.get('#generationLoginForm').hidden,true);
+});
+test('a slow old logout response cannot hide the password error from a newer login attempt',async()=>{
+ let resolveLogout,count=0;const t=await setup({loginService:async url=>url.endsWith('/logout')?new Promise(r=>{resolveLogout=r;}):++count===1?Response.json({token:'A'.repeat(43),expiresAt:Date.now()+3600000}):Response.json({code:'LOGIN_FAILED'},{status:401})});
+ const form=t.ctx.document.querySelector('#generationLoginForm'),field=t.ctx.document.querySelector('#generationAccess');field.value='TEST-ONLY-password';await form.onsubmit({preventDefault(){}});
+ const pending=t.nodes.get('#logoutGenerationLogin').onclick();field.value='TEST-ONLY-wrong';await form.onsubmit({preventDefault(){}});assert.match(t.nodes.get('#generationAccessStatus').textContent,/密码不正确/);
+ resolveLogout(Response.json({loggedOut:true}));await pending;assert.match(t.nodes.get('#generationAccessStatus').textContent,/密码不正确/);assert.equal(t.run('generationLogin.getToken()'),'');
+});
 test('a verified recall blocks learning without automatic payment and explicitly replaces only the recalled material',async()=>{
  const requested=[];const t=await setup({recalledReviewIds:['review-0'],lookup:async(word,args,contents,reviews)=>{
   requested.push(word.normalized);const next={...contents[0],reviewId:'corrected-review',definition:'An independently corrected meaning.'};
