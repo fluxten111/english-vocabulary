@@ -226,3 +226,13 @@ test('durable registry refuses first initialization when both metadata records a
  await assert.rejects(()=>restarted.snapshot(),/INVALID_RECEIPT/);await assert.rejects(()=>restarted.run('generate',async reserve=>{await reserve(.01);calls++;return {usage:{costCny:.01}};},{operationKey:'4'.repeat(64)}),/INVALID_RECEIPT/);
  assert.equal(calls,1);assert.deepEqual(storage.rows,before,'orphan receipt evidence is never erased or replaced by an empty ledger');
 });
+
+test('lesson health confirms full generation configuration without auth credentials, paid calls or ledger initialization',async()=>{
+ const t=await fixture({baseline:'772205600',flags:{LESSON_PLUS_REVIEW_APPROVED:'true',LESSON_PLUS_GENERATION_APPROVED:'true',LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_REVIEW_THINKING_ENABLED:'true'}});
+ const response=await t.send({method:'GET',path:'/api/health',token:''});assert.equal(response.status,200);const value=await response.json();
+ assert.equal(value.configured,true);assert.equal(value.protocol,'v012-text-20261204');assert.equal(value.generationModel,plusModel);assert.equal(value.requiresAccessCode,true);
+ assert.deepEqual(value.publicKey,t.publicKey);assert(!JSON.stringify(value).includes(t.env.LESSON_ACCESS_TOKEN));assert(!JSON.stringify(value).includes('TEST-QWEN-KEY'));
+ assert.equal(t.doCalls,0);assert.equal(t.calls.length,0);assert.equal(t.storage.rows.size,0);
+ assert.equal((await t.send({method:'GET',path:'/api/health',from:'https://evil.example',token:''})).status,403);
+ t.env.LESSON_ADMISSION_APPROVED='false';assert.equal((await t.send({method:'GET',path:'/api/health',token:''})).status,503);
+});

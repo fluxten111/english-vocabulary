@@ -51,6 +51,12 @@ async function admission(request,env,binding){
  try{return {config,body:await parseRequest(request.clone())};}catch{return {response:reply(origin,{code:'INVALID_REQUEST'},400)};}
 }
 export function createLessonWorker(){return {async fetch(request,env){
+ if(new URL(request.url).pathname==='/api/health'&&request.method==='GET'){
+  let origin;try{origin=allowedOrigin(env);}catch{return reply(null,{code:'UNCONFIGURED'},503);}
+  if(request.headers.get('Origin')!==origin)return reply(origin,{code:'ORIGIN_DENIED'},403);
+  try{const config=basicConfig(env);return reply(origin,{configured:true,protocol:'v012-text-20261204',generationModel:generationModelFor(config.qwen),requiresAccessCode:true,publicKey:config.publicJwk});}
+  catch{return reply(origin,{configured:false,code:'UNCONFIGURED'},503);}
+ }
  const checked=await admission(request,env,true);if(checked.response)return checked.response;
  try{
   // The durable running receipt owns retries, including across service restarts.

@@ -1,4 +1,4 @@
-import {ready, norm, validateContent} from './core.mjs?v=20261130-v012';
+import {ready, norm, validateContent} from './core.mjs?v=20261204-v012-parity';
 export const MAX_WAIT_MS = 150000;
 export const REQUEST_WAIT_MS = 15000;
 export class PreparationError extends Error {
@@ -61,13 +61,13 @@ export async function checkReviewedContent(word, content, reviews, serviceKeys=[
 }
 // Only an explicitly superseded, intact review may be upgraded automatically.
 // Return data, never mutate a user's word or its saved learning events here.
-export async function reviewedUpgrade(word, lessons, reviews) {
+export async function reviewedUpgrade(word, lessons, reviews, serviceKeys=[]) {
   const old=word?.content,target=lessons[word?.normalized];
   if(!old||!target||canonical(old)===canonical(target))return null;
   if(old.entryId!==target.entryId||old.senseId!==target.senseId||old.audio?.accent!==target.audio?.accent||old.audio?.id!==target.audio?.id)return null;
   const record=reviews.find(r=>r.id===target.reviewId&&r.version===target.reviewVersion);
   if(!record?.supersedes?.some(r=>r.id===old.reviewId&&r.version===old.reviewVersion))return null;
-  try{await checkReviewedContent(word,old,reviews);await checkReviewedContent(word,target,reviews);}
+  try{await checkReviewedContent(word,old,reviews,serviceKeys);await checkReviewedContent(word,target,reviews,serviceKeys);}
   catch{return null;}
   return structuredClone(target);
 }
@@ -100,7 +100,7 @@ export function createDictionaryClient(config, {fetcher = fetch, reviews = [], l
     if (signal?.aborted) throw signal.reason || cancelled();
     const local=Object.hasOwn(lessons,word.normalized) ? lessons[word.normalized] : null;
     if(local) return validatePreparedResponse(word,{schema:1,requestId,wordId:word.id,
-      normalizedForm:word.normalized,provider:'merriam-webster/learners',status:'ready',content:structuredClone(local)},requestId,reviews);
+      normalizedForm:word.normalized,provider:'merriam-webster/learners',status:'ready',content:structuredClone(local)},requestId,reviews,config.servicePublicKeys||[]);
     if(Object.keys(lessons).length && (!config.apiBase || !config.automaticQueriesApproved || !config.contentRetentionApproved))
       return {schema:1,requestId,wordId:word.id,normalizedForm:word.normalized,provider:'merriam-webster/learners',status:'review_required'};
     const endpoint=remotePreflight();

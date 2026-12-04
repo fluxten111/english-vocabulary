@@ -1,12 +1,12 @@
-import {createInputChecker,inspectInput} from './spelling.mjs?v=20261108-input-r5f1';
-import {createFeedbackClient,feedbackRequest} from './sentence-feedback.mjs?v=20261031-rfix-final2';
-import {createRecorder} from './recording.mjs?v=20261031-rfix-final2';
-import {fresh,parse,scanInput,splitPhraseInput,norm,originalGroupWords,deferUnavailable,createBatch,session,selectContinueSession,getOrCreateReplay,currentId,ready,act,validate,merge,transaction,latestSentenceEvent,addSentenceFeedback,reviseSentence} from './core.mjs?v=20261130-v012';
-import {createPlayback} from './media.mjs?v=20261031-rfix-final2';
-import {createPreparer,createDictionaryClient,checkReviewedContent,reviewedUpgrade,canonical,preparationMessage} from './content.mjs?v=20261031-rfix-final2';
-import {contentConfig,sentenceFeedbackConfig} from './config.mjs?v=20261031-rfix-final2';
-import {reviewedContent,reviewedLessons} from './review-catalog.mjs?v=20261031-rfix-final2';
-import {lessonDetailMarkup} from './lesson-detail.mjs?v=20261130-v012';
+import {createInputChecker,inspectInput} from './spelling.mjs?v=20261204-v012-parity';
+import {createFeedbackClient,feedbackRequest} from './sentence-feedback.mjs?v=20261204-v012-parity';
+import {createRecorder} from './recording.mjs?v=20261204-v012-parity';
+import {fresh,parse,scanInput,splitPhraseInput,norm,originalGroupWords,deferUnavailable,createBatch,session,selectContinueSession,getOrCreateReplay,currentId,ready,act,validate,merge,transaction,latestSentenceEvent,addSentenceFeedback,reviseSentence} from './core.mjs?v=20261204-v012-parity';
+import {createPlayback} from './media.mjs?v=20261204-v012-parity';
+import {createPreparer,createDictionaryClient,checkReviewedContent,reviewedUpgrade,canonical,preparationMessage} from './content.mjs?v=20261204-v012-parity';
+import {contentConfig,sentenceFeedbackConfig} from './config.mjs?v=20261204-v012-parity';
+import {reviewedContent,reviewedLessons} from './review-catalog.mjs?v=20261204-v012-parity';
+import {lessonDetailMarkup} from './lesson-detail.mjs?v=20261204-v012-parity';
 const $=s=>document.querySelector(s), app=$('#app'), error=$('#error');
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const checkInput=createInputChecker();
@@ -65,7 +65,7 @@ async function auditStoredContent(){
     try{await checkReviewedContent(word,word.content,reviewedContent,contentConfig.servicePublicKeys||[]);
       if(canonical(db.words.find(w=>w.id===word.id)?.content)===fingerprint){
         checkedContent.set(word.id,fingerprint);
-        const upgrade=await reviewedUpgrade(word,reviewedLessons,reviewedContent);
+        const upgrade=await reviewedUpgrade(word,reviewedLessons,reviewedContent,contentConfig.servicePublicKeys||[]);
         if(upgrade)pendingContentUpgrades.set(word.id,{before:fingerprint,content:upgrade});
       }
     }catch{checkedContent.delete(word.id);}
@@ -74,7 +74,7 @@ async function auditStoredContent(){
   // unknown words that happen to share the same saved list.
   for(const word of db.words.filter(w=>!w.content&&Object.hasOwn(reviewedLessons,w.normalized))){
     const local=reviewedLessons[word.normalized];
-    try{await checkReviewedContent(word,local,reviewedContent);}catch{continue;}
+    try{await checkReviewedContent(word,local,reviewedContent,contentConfig.servicePublicKeys||[]);}catch{continue;}
     const current=db.words.find(w=>w.id===word.id);
     if(!current||current.normalized!==word.normalized||current.content)continue;
     const saved=update(next=>{const target=next.words.find(w=>w.id===word.id);
@@ -420,7 +420,7 @@ function renderStudy(){
     waitingControls={owner:currentPosition(),title:$('#waitingTitle'),message:$('#waitingMessage'),choose};paintWaiting();return;
   }
   const context=`<p class="cue lesson-cue" lang="en">${escape(c.cue)}</p>`;
-  const visual=c.visual?`<figure class="meaning-figure"><img id="meaningImage" src="${escape(c.visual.src)}" alt="${escape(c.visual.alt)}"><figcaption><details><summary>图片来源与许可</summary><span>${escape(c.visual.author)} · <a href="${escape(c.visual.licenseUrl)}" target="_blank" rel="noopener noreferrer">${escape(c.visual.license)}</a> · <a href="${escape(c.visual.sourcePage)}" target="_blank" rel="noopener noreferrer">来源页</a><br>${escape(c.visual.changes)}</span></details></figcaption></figure>`:'';
+  const visual=!contentConfig.textOnly&&c.visual?`<figure class="meaning-figure"><img id="meaningImage" src="${escape(c.visual.src)}" alt="${escape(c.visual.alt)}"><figcaption><details><summary>图片来源与许可</summary><span>${escape(c.visual.author)} · <a href="${escape(c.visual.licenseUrl)}" target="_blank" rel="noopener noreferrer">${escape(c.visual.license)}</a> · <a href="${escape(c.visual.sourcePage)}" target="_blank" rel="noopener noreferrer">来源页</a><br>${escape(c.visual.changes)}</span></details></figcaption></figure>`:'';
 
   const meaning=visual?`<div class="meaning-context">${visual}${context}</div>`:context;
   lesson.classList.toggle('teaching-lesson',s.phase==='teach');
@@ -429,7 +429,8 @@ function renderStudy(){
   const meta=document.createElement('div');meta.className='lesson-meta';
   meta.innerHTML=`<p class="status lesson-source">${escape(c.audio.source)} · ${c.audio.accent==='US'?'美音':'英音'}</p>`;lesson.append(meta);
   let notice;
-  if(c.serviceProof?.record.method==='ai'){notice=document.createElement('p');notice.className='content-quality-notice';notice.textContent='AI生成 · 已通过独立AI审核，未人工审核';lesson.append(notice);}
+  const sourceRecord=c.serviceProof?.record||reviewedContent.find(r=>r.id===c.reviewId&&r.version===c.reviewVersion);
+  if(sourceRecord?.method==='ai'){notice=document.createElement('p');notice.className='content-quality-notice';notice.textContent='AI生成或修订 · 已通过独立AI审核，未人工审核';lesson.append(notice);}
   const audio=document.createElement('div');audio.className='audio-controls';meta.append(audio);
   const content=document.createElement('div');content.className='lesson-content';lesson.append(content);
   const controls=document.createElement('div');controls.className='lesson-controls';lesson.append(controls);
