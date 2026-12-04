@@ -7,11 +7,24 @@ workers_dev = true
 ALLOWED_ORIGIN = "https://fluxten111.github.io"
 MW_AUTOMATIC_QUERIES_APPROVED = "false"
 MW_RETENTION_APPROVED = "false"
+LESSON_GENERATION_ENABLED = "false"
+LESSON_ADMISSION_APPROVED = "false"
+LESSON_REVISION_ENABLED = "true"
+LESSON_SINGLE_PLUS_REVIEW_ENABLED = "false"
+LESSON_PLUS_GENERATION_APPROVED = "false"
 
 [[durable_objects.bindings]]
 name = "QUOTA"
 class_name = "DictionaryQuota"
 
+[[durable_objects.bindings]]
+name = "LESSONS"
+class_name = "LessonCoordinator"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["DictionaryQuota"]
+
+[[migrations]]
+tag = "v2-lessons"
+new_sqlite_classes = ["LessonCoordinator"]

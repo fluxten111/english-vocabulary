@@ -6,12 +6,15 @@ import {createRecorder} from './recording.mjs';
 // No real audio or API calls.
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import fs from 'node:fs';import vm from 'node:vm';
+import {parseFragment} from 'parse5';
+const markupElements=(html,predicate)=>{const found=[];const walk=node=>{if(node.tagName&&predicate(node))found.push(node);for(const child of node.childNodes||[])walk(child);};walk(parseFragment(html));return found;};
+const attribute=(node,name)=>node.attrs.find(attr=>attr.name===name)?.value;
 import * as core from './core.mjs';import * as content from './content.mjs';
 import {createPlayback} from './media.mjs';
 import {reviewedLessons as catalogLessons} from './review-catalog.mjs';
 const actualInputCheck=createInputChecker({fetcher:async()=>new Response(fs.readFileSync(new URL('./assets/spelling-en-us.txt',import.meta.url),'utf8'))});
 const settle=async()=>{for(let i=0;i<15;i++)await new Promise(setImmediate)};
-async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=false,capturePendingAudit=false,lookup,mediaDevices,mediaRecorder,auditDelayMs=0,feedbackService=null,inputChecker=null,audioPlay=null,hidden=false,autoFlushPlayback=true}={}){
+async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=false,capturePendingAudit=false,backfillFirst=false,lookup,mediaDevices,mediaRecorder,auditDelayMs=0,feedbackService=null,inputChecker=null,audioPlay=null,hidden=false,autoFlushPlayback=true}={}){
   const db=core.fresh();core.createBatch(db,`${lessonForm||'worda'},wordb`,'TEST ONLY');const reviews=[];
   const contents=[];
   for(const [i,w]of db.words.entries()){
@@ -21,13 +24,13 @@ async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=fa
   }
   db.sessions[0].phase=phase;if(phase.endsWith('Retry'))db.sessions[0].queue=db.words.map(w=>w.id);
   const nodes=new Map, audios=[],ownAudios=[],mediaTimers=new Map,scrolls=[],anchors=[];let mediaTimer=0;let rootWrites=0, stored=JSON.stringify(db), preparer;
-  const make=key=>{let html='',ownText='';return{key,children:[],dataset:{},value:'',disabled:false,get textContent(){return ownText},set textContent(v){ownText=v;this.children=[]},
+  const make=key=>{let html='',ownText='';return{key,children:[],listeners:new Map(),dataset:{},value:'',disabled:false,get textContent(){return ownText},set textContent(v){ownText=v;this.children=[]},
     get innerHTML(){return html},set innerHTML(value){html=value;
       // Replaced DOM descendants must not remain findable as live controls.
       const previewIds=['#phraseActions','#confirmAction','#ignoreInvalid','#skip'];
       if(key==='#parsed'||key==='#app')for(const id of previewIds)nodes.delete(id);
       if(key==='#app'){rootWrites++;for(const id of ['#spelling','#sentence','#lesson','#words','#name','#check','#wordfile','#parsed'])nodes.delete(id)}},
-    append(...items){this.children.push(...items)},replaceChildren(...items){this.children=[];this.append(...items)},focus(){},scrollIntoView(){anchors.push(key)},addEventListener(){},classList:{toggle(){}},setAttribute(){},removeAttribute(){},
+    append(...items){this.children.push(...items)},replaceChildren(...items){this.children=[];this.append(...items)},focus(){},scrollIntoView(){anchors.push(key)},addEventListener(type,handler){this.listeners.set(type,handler)},classList:{toggle(){}},setAttribute(){},removeAttribute(){},
     insertAdjacentHTML(pos,text){html+=text;if(text.includes('id="spelling"'))nodes.set('#spelling',make('#spelling'));if(text.includes('id="sentence"'))nodes.set('#sentence',make('#sentence'));},
   }};
   const document={hidden,addEventListener(){},createTextNode(text){return {textContent:text}},querySelector(key){if(key==='#meaningImage'){
@@ -44,10 +47,10 @@ async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=fa
     navigator:{mediaDevices:mediaDevices||{getUserMedia:async()=>{throw Error('denied')}}},
     createRecorder:options=>createRecorder({...options,getStream:()=>ctx.navigator.mediaDevices.getUserMedia({audio:true}),createMediaRecorder:stream=>new ctx.MediaRecorder(stream),makeUrl:()=>'blob:test-only',revokeUrl:()=>{},createAudio:url=>{const a={url,pause(){},play:()=>Promise.resolve()};ownAudios.push(a);return a;}}),
     MediaRecorder:mediaRecorder||class{constructor(stream){this.stream=stream;this.state='inactive'}start(){this.state='recording'}stop(){this.state='inactive'}},
-    reviewedContent:reviews,reviewedLessons:{},contentConfig:{apiBase:'https://test.invalid',automaticQueriesApproved:true,contentRetentionApproved:true},
+    reviewedContent:reviews,reviewedLessons:backfillFirst?{[db.words[0].normalized]:contents[0]}:{},contentConfig:{apiBase:'https://test.invalid',automaticQueriesApproved:true,contentRetentionApproved:true},
     createPlayback:options=>createPlayback({...options,setTimer:(fn,delayMs)=>{mediaTimers.set(++mediaTimer,{fn,delayMs});return mediaTimer},clearTimer:id=>mediaTimers.delete(id),createAudio:url=>{const a={url,paused:false,playCalls:0,play(){this.playCalls++;if(audioPlay)return audioPlay(this,audios.indexOf(this));this.paused=false;this.onplaying?.();return Promise.resolve()},pause(){this.paused=true;this.onpause?.()}};audios.push(a);return a}}),
     createDictionaryClient:()=>async(word,args)=>{
-      if(lookup)return lookup(word,args,contents);
+      if(lookup)return lookup(word,args,contents,reviews);
       return content.validatePreparedResponse(word,{schema:1,requestId:args.requestId,wordId:word.id,normalizedForm:word.normalized,provider:'merriam-webster/learners',status:'ready',content:contents[db.words.findIndex(w=>w.id===word.id)]},args.requestId,reviews);
     },
     createPreparer:options=>(preparer=content.createPreparer(options))
@@ -59,8 +62,19 @@ async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=fa
   const flushPlayback=()=>{if(autoFlushPlayback)advancePlayback(Infinity);};
   vm.runInContext('active=db.sessions[0].id;render()',ctx);flushPlayback();await settle();
   const button=text=>{const all=[];const walk=n=>{all.push(n);for(const c of n.children||[])walk(c)};walk(nodes.get('#lesson'));return all.find(n=>n.textContent===text)};
-  return{ctx,nodes,audios,ownAudios,db,contents,pendingAuditHtml,reviews,button,scrolls,anchors,advancePlayback,feedbackStarted,feedbackDone:()=>Promise.all(ctx.__feedbackTasks),element:pred=>{const walk=n=>pred(n)?n:(n.children||[]).map(walk).find(Boolean);return walk(nodes.get('#lesson'));},get preparer(){return preparer},get rootWrites(){return rootWrites},state:()=>JSON.parse(vm.runInContext('JSON.stringify(db)',ctx)),run:code=>{const value=vm.runInContext(code,ctx);flushPlayback();return value}};
+  const click=(attr,value,html=nodes.get('#app').innerHTML)=>{const node=markupElements(html,node=>node.tagName==='button'&&attribute(node,attr)===value)[0];assert(node,`missing ${attr} control`);if(node.attrs.some(attr=>attr.name==='disabled'))return;const target={dataset:Object.fromEntries(node.attrs.filter(attr=>attr.name.startsWith('data-')).map(attr=>[attr.name.slice(5).replace(/-([a-z])/g,(_,letter)=>letter.toUpperCase()),attr.value]))};target.closest=()=>target;return nodes.get('#app').listeners.get('click')({target});};
+  const mountPreparation=batchId=>{const box=make('preparation');box.dataset.preparation=batchId;box.querySelector=()=>null;document.querySelectorAll=selector=>selector==='[data-preparation]'?[box]:[];return box;};
+  return{click,mountPreparation,stored:()=>JSON.parse(stored),ctx,nodes,audios,ownAudios,db,contents,pendingAuditHtml,reviews,button,scrolls,anchors,advancePlayback,feedbackStarted,feedbackDone:()=>Promise.all(ctx.__feedbackTasks),element:pred=>{const walk=n=>pred(n)?n:(n.children||[]).map(walk).find(Boolean);return walk(nodes.get('#lesson'));},get preparer(){return preparer},get rootWrites(){return rootWrites},state:()=>JSON.parse(vm.runInContext('JSON.stringify(db)',ctx)),run:code=>{const value=vm.runInContext(code,ctx);flushPlayback();return value}};
 }
+test('startup restores known local content without generating an unknown word from the same saved list',async()=>{
+ const requested=[];const t=await setup({allMissing:true,backfillFirst:true,lookup:async(word,args,contents,reviews)=>{
+  requested.push(word.normalized);return content.validatePreparedResponse(word,{schema:1,requestId:args.requestId,wordId:word.id,normalizedForm:word.normalized,provider:'merriam-webster/learners',status:'ready',content:contents[word.normalized==='worda'?0:1]},args.requestId,reviews);
+ }});
+ assert.deepEqual(requested,[]);const before=t.state();assert.equal(before.words[0].content.reviewId,t.contents[0].reviewId);assert.equal(before.words[1].content,null);
+ assert.deepEqual(before.events,[]);assert.deepEqual(before.words.map(w=>w.id),t.db.words.map(w=>w.id));
+ t.run('startPreparation(db.batches[0].id)');await t.preparer.run(before.batches[0].id);await settle();
+ assert.deepEqual(requested,['wordb']);assert.equal(t.state().words[1].content.reviewId,t.contents[1].reviewId);assert.deepEqual(t.state().events,[]);
+});
 test('teaching autoplay waits one second and same-card rendering does not postpone the original deadline',async()=>{
  const t=await setup({phase:'teach',autoFlushPlayback:false}),first=t.audios[0];
  assert.equal(first.playCalls,0);assert.match(t.nodes.get('#mediaStatus').textContent,/即将播放/);
@@ -174,7 +188,7 @@ test('Q1 R3：主动拆分后保存失败保留原输入，重试成功持久化
  const field=t.nodes.get('#words'),raw='pear     ice、ice cream。well‑known';field.value=raw;field.oninput({target:field});await t.nodes.get('#check').onclick();
  t.nodes.get('#words').value=t.nodes.get('#words').value.replace(/pear +ice/,'pear\nice');t.nodes.get('#words').oninput({target:t.nodes.get('#words')});await t.nodes.get('#check').onclick();
  assert.deepEqual(core.parse(t.nodes.get('#words').value).words,['pear','ice','ice cream','well-known']);
- const before=t.state(),save=t.nodes.get('#confirmAction').children.find(n=>n.textContent==='确认并保存词表');
+ const before=t.state(),save=t.nodes.get('#confirmAction').children.find(n=>n.textContent==='保存并生成学习内容');
  t.run('globalThis.__originalSave=localStorage.setItem;localStorage.setItem=()=>{throw Error("full")}');save.onclick();
  assert.deepEqual(t.state(),before);assert.match(t.nodes.get('#error').textContent,/没有完成/);
  t.run('localStorage.setItem=globalThis.__originalSave');save.onclick();await settle();
@@ -185,10 +199,10 @@ test('Q1 R3：主动拆分后保存失败保留原输入，重试成功持久化
 test('Q1 R3：编辑后旧确认失效，重新检查才能保存新输入',async()=>{
  const t=await setup({lookup:async()=>({status:'review_required'})});t.run("active=null;location.hash='#new';render()");
  const initial=t.nodes.get('#words');initial.value='pear';initial.oninput({target:initial});await t.nodes.get('#check').onclick();
- const old=t.nodes.get('#confirmAction').children.find(n=>n.textContent==='确认并保存词表');
+ const old=t.nodes.get('#confirmAction').children.find(n=>n.textContent==='保存并生成学习内容');
  const field=t.nodes.get('#words');field.value='bear、river';field.oninput({target:field});
  const before=t.state();old.onclick();assert.deepEqual(t.state(),before);
- await t.nodes.get('#check').onclick();t.nodes.get('#confirmAction').children.find(n=>n.textContent==='确认并保存词表').onclick();await settle();
+ await t.nodes.get('#check').onclick();t.nodes.get('#confirmAction').children.find(n=>n.textContent==='保存并生成学习内容').onclick();await settle();
  const d=t.state(),batch=d.batches.at(-1);assert.equal(batch.originalInput,'pear');
  assert.deepEqual(batch.wordIds.map(id=>d.words.find(w=>w.id===id).surface),['bear','river']);
 });
@@ -197,7 +211,7 @@ test('Q1 R3：文件上传与粘贴共用输入规则，并保存上传原文',a
  const raw="well‑known。ice  cream、don't";
  await t.nodes.get('#wordfile').onchange({target:{files:[{size:raw.length,name:'TEST ONLY.txt',text:async()=>raw}]}});
  await t.nodes.get('#check').onclick();assert.match(t.nodes.get('#parsed').innerHTML,/共 3 项/);
- t.nodes.get('#confirmAction').children.find(n=>n.textContent==='确认并保存词表').onclick();await settle();
+ t.nodes.get('#confirmAction').children.find(n=>n.textContent==='保存并生成学习内容').onclick();await settle();
  const d=t.state(),batch=d.batches.at(-1);assert.equal(batch.originalInput,raw);
  assert.deepEqual(batch.wordIds.map(id=>d.words.find(w=>w.id===id).surface),['well-known','ice cream',"don't"]);
 });
@@ -206,7 +220,7 @@ test('Q1 R3：拆分后手动纠错与失败重试仍保留最初来源，清空
  const field=t.nodes.get('#words'),source='pear     ice、bad/word、well‑known';field.value=source;field.oninput({target:field});await t.nodes.get('#check').onclick();
  t.nodes.get('#words').value=t.nodes.get('#words').value.replace(/pear +ice/,'pear\nice');t.nodes.get('#words').oninput({target:t.nodes.get('#words')});await t.nodes.get('#check').onclick();
  field.value=field.value.replace('bad/word','river');field.oninput({target:field});await t.nodes.get('#check').onclick();
- const save=t.nodes.get('#confirmAction').children.find(n=>n.textContent==='确认并保存词表');
+ const save=t.nodes.get('#confirmAction').children.find(n=>n.textContent==='保存并生成学习内容');
  t.run('globalThis.__originalSave=localStorage.setItem;localStorage.setItem=()=>{throw Error("full")}');save.onclick();
  assert.equal(t.state().batches.length,1);t.run('localStorage.setItem=globalThis.__originalSave');save.onclick();await settle();
  const d=t.state(),batch=d.batches.at(-1);assert.equal(batch.originalInput,source);
@@ -215,7 +229,7 @@ test('Q1 R3：拆分后手动纠错与失败重试仍保留最初来源，清空
  next.value='bear ice';next.oninput({target:next});await t.nodes.get('#check').onclick();
  next.value='bear\nice';next.oninput({target:next});await t.nodes.get('#check').onclick();
  next.value='';next.oninput({target:next});next.value='book';next.oninput({target:next});await t.nodes.get('#check').onclick();
- t.nodes.get('#confirmAction').children.find(n=>n.textContent==='确认并保存词表').onclick();await settle();
+ t.nodes.get('#confirmAction').children.find(n=>n.textContent==='保存并生成学习内容').onclick();await settle();
  assert.equal(t.state().batches.at(-1).originalInput,'book');
 });
 test('Q1 R4：上传原文从读取起冻结，检查前后不经拆分的纠错均保留来源及失败重试',async()=>{
@@ -225,7 +239,7 @@ test('Q1 R4：上传原文从读取起冻结，检查前后不经拆分的纠错
   await t.nodes.get('#wordfile').onchange({target:{files:[{size:source.length,name:'SOURCE.txt',text:async()=>source}]}});
   if(checkFirst)await t.nodes.get('#check').onclick();
   const field=t.nodes.get('#words');field.value='pear、ice、book';field.oninput({target:field});await t.nodes.get('#check').onclick();
-  const save=t.nodes.get('#confirmAction').children.find(n=>n.textContent==='确认并保存词表');
+  const save=t.nodes.get('#confirmAction').children.find(n=>n.textContent==='保存并生成学习内容');
   t.run('globalThis.__originalSave=localStorage.setItem;localStorage.setItem=()=>{throw Error("full")}');save.onclick();
   assert.equal(t.state().batches.length,1);t.run('localStorage.setItem=globalThis.__originalSave');save.onclick();await settle();
   const d=t.state(),batch=d.batches.at(-1);assert.equal(batch.originalInput,source);
@@ -237,7 +251,7 @@ test('Q1 R4：普通键入在首次检查前跟随编辑，检查后纠错不覆
  const field=t.nodes.get('#words');field.value='pear/';field.oninput({target:field});
  const source='pear/ice、book';field.value=source;field.oninput({target:field});await t.nodes.get('#check').onclick();
  field.value='pear、ice、book';field.oninput({target:field});await t.nodes.get('#check').onclick();
- t.nodes.get('#confirmAction').children.find(n=>n.textContent==='确认并保存词表').onclick();await settle();
+ t.nodes.get('#confirmAction').children.find(n=>n.textContent==='保存并生成学习内容').onclick();await settle();
  assert.equal(t.state().batches.at(-1).originalInput,source);
 });
 test('Q1 R4：空表单、纯空白和仅分隔符的检查或空文件不冻结来源',async()=>{
@@ -247,7 +261,7 @@ test('Q1 R4：空表单、纯空白和仅分隔符的检查或空文件不冻结
   else{const empty=t.nodes.get('#words');empty.value=raw;empty.oninput({target:empty});}
   await t.nodes.get('#check').onclick();
   const field=t.nodes.get('#words');field.value='apple、pear';field.oninput({target:field});await t.nodes.get('#check').onclick();
-  t.nodes.get('#confirmAction').children.find(n=>n.textContent==='确认并保存词表').onclick();await settle();
+  t.nodes.get('#confirmAction').children.find(n=>n.textContent==='保存并生成学习内容').onclick();await settle();
   assert.equal(t.state().batches.at(-1).originalInput,'apple、pear');
  }
 });
@@ -255,7 +269,7 @@ test('Q1 R4：有内容但全不合规的来源仍保留，只有清空后才更
  const t=await setup({lookup:async()=>({status:'review_required'})});t.run("active=null;location.hash='#new';render()");
  const field=t.nodes.get('#words');field.value='apple/pear';field.oninput({target:field});await t.nodes.get('#check').onclick();
  field.value='apple、pear';field.oninput({target:field});await t.nodes.get('#check').onclick();
- t.nodes.get('#confirmAction').children.find(n=>n.textContent==='确认并保存词表').onclick();await settle();
+ t.nodes.get('#confirmAction').children.find(n=>n.textContent==='保存并生成学习内容').onclick();await settle();
  assert.equal(t.state().batches.at(-1).originalInput,'apple/pear');
 });
 test('Q3a：全组待补显示明确终态，不允许用先学入口伪造进度',async()=>{
@@ -506,4 +520,80 @@ test('R5: late file-read failure cannot overwrite a newer successful check',asyn
  rejectFile(Error('old read error'));await pending;
  assert.equal(t.nodes.get('#error').textContent,before);assert.equal(t.nodes.get('#parsed').innerHTML,result);
  assert.equal(t.run('draft'),'pear');assert.equal(t.nodes.get('#check').disabled,false);
+});
+
+test('on-demand: opening a mixed legacy list, continuing and restarting never generates missing content',async()=>{
+ const requested=[];const t=await setup({allMissing:true,backfillFirst:true,lookup:async word=>{requested.push(word.normalized);return {status:'review_required'};}});
+ t.run('active=null;render()');const before=t.state(),sessionId=before.sessions[0].id;
+ assert.equal(before.batches[0].preparation,undefined);assert.equal(before.words[1].content,null);
+ t.click('data-resume',sessionId);await settle();
+ assert.match(t.nodes.get('#app').innerHTML,/从上次的位置继续/);assert.deepEqual(requested,[]);assert.deepEqual(t.state(),before);
+ t.nodes.get('#resumeActions').children.find(button=>button.textContent==='继续学习 →').onclick();await settle();
+ assert.equal(t.run('active'),sessionId);assert.deepEqual(requested,[]);assert.deepEqual(t.state(),before);
+ t.run("go('home')");t.click('data-resume',sessionId);t.nodes.get('#resumeActions').children.find(button=>button.textContent==='从头再学').onclick();await settle();
+ const after=t.state();assert.deepEqual(requested,[]);assert.equal(after.sessions[0].id,sessionId);assert.equal(after.sessions[0].restarts,1);
+ assert.deepEqual(after.words,before.words);assert.deepEqual(after.batches,before.batches);assert.deepEqual(after.events,before.events);
+});
+test('on-demand: a new full replay and another replay retain first history without generating',async()=>{
+ const requested=[];const t=await setup({allMissing:true,backfillFirst:true,lookup:async word=>{requested.push(word.normalized);return {status:'review_required'};}});
+ t.run("update(d=>{d.batches[0].completedAt='2026-12-01T00:00:00Z';d.sessions[0].status='completed';d.sessions[0].completedAt='2026-12-01T00:00:00Z';});active=null;render()");
+ const before=t.state(),batchId=before.batches[0].id;
+ t.click('data-replay',batchId);await settle();assert.deepEqual(requested,[]);assert.equal(t.state().sessions.length,2);assert.equal(t.state().sessions[1].replay,true);
+ t.run("go('home')");t.click('data-resume',t.state().sessions[1].id);t.nodes.get('#resumeActions').children.find(button=>button.textContent==='继续学习 →').onclick();await settle();
+ t.run("go('home')");t.click('data-replay-new',batchId);await settle();
+ const after=t.state();assert.deepEqual(requested,[]);assert.equal(after.sessions.length,3);assert.deepEqual(after.sessions[0],before.sessions[0]);
+ assert.deepEqual(after.batches,before.batches);assert.deepEqual(after.words,before.words);assert.deepEqual(after.events,before.events);
+});
+test('on-demand: checking stays local, then an explicit save-and-generate action reuses ready content',async()=>{
+ const requested=[];const t=await setup({lessonForm:'apple',lookup:async word=>{requested.push(word.normalized);return {status:'review_required'};}});
+ t.run("active=null;location.hash='#new';draft='apple,raccoon';render()");const before=t.state();
+ await t.nodes.get('#check').onclick();assert.deepEqual(requested,[]);assert.deepEqual(t.state(),before);
+ const save=t.nodes.get('#confirmAction').children[0];assert.match(save.textContent,/保存并生成学习内容/);
+ const visible=t.nodes.get('#parsed').innerHTML.replace(/<details\b[^>]*>[\s\S]*?<\/details>/g,'');
+ assert.match(visible,/点击.{0,10}保存并生成学习内容/);assert.match(visible,/已就绪.{0,10}复用/);assert.match(visible,/费用/);
+ save.onclick();await settle();
+ const after=t.state(),batch=after.batches.at(-1);assert.equal(after.batches.length,before.batches.length+1);assert.equal(batch.originalInput,'apple,raccoon');
+ assert.deepEqual(requested,['raccoon']);assert.equal(batch.wordIds[0],before.words[0].id);assert.deepEqual(after.words[0],before.words[0]);
+ assert.equal(after.words.find(word=>word.normalized==='raccoon').content,null);assert.deepEqual(after.events,before.events);
+});
+test('on-demand: the generate control explicitly requests only missing content',async()=>{
+ const requested=[];const t=await setup({allMissing:true,backfillFirst:true,lookup:async word=>{requested.push(word.normalized);return {status:'review_required'};}});
+ const before=t.state(),box=t.mountPreparation(before.batches[0].id);t.run('paintPreparation()');
+ const generate=markupElements(box.innerHTML,node=>node.tagName==='button'&&attribute(node,'data-prepare'))[0];
+ assert.match(generate.childNodes.map(node=>node.value||'').join(''),/生成/);assert.match(box.innerHTML,/复用/);
+ assert.deepEqual(requested,[]);t.click('data-prepare',before.batches[0].id,box.innerHTML);await settle();
+ assert.deepEqual(requested,['wordb']);assert.deepEqual(t.state().words,before.words);assert.equal(t.state().batches[0].preparation.status,'partial');
+ assert.match(box.innerHTML,/重新生成未完成内容/);assert.deepEqual(t.state().events,[]);
+});
+test('on-demand: local readiness reveals an enter-current-practice control without replacing the waiting card',async()=>{
+ const requested=[];const t=await setup({allMissing:true,lookup:async word=>{requested.push(word.normalized);return {status:'review_required'};}});
+ const before=t.state(),box=t.mountPreparation(before.batches[0].id);t.run('paintPreparation()');
+ assert.equal(box.children.length,0);const writes=t.rootWrites;t.ctx.__localLesson=t.contents[0];
+ const audit=t.run('reviewedLessons[db.words[0].normalized]=globalThis.__localLesson;auditStoredContent()');await audit;
+ assert.equal(t.rootWrites,writes);assert.deepEqual(requested,[]);assert.equal(t.audios.length,0);
+ const enter=box.children.find(button=>button.textContent==='内容已就绪，进入当前练习');assert(enter);assert.equal(enter.disabled,false);
+ assert.equal(t.nodes.get('#waitingTitle').textContent,'本词内容已就绪');assert.deepEqual(t.state().sessions,before.sessions);assert.deepEqual(t.state().events,before.events);
+ enter.onclick();assert.equal(t.audios.length,1);assert.deepEqual(requested,[]);assert.equal(t.run('active'),before.sessions[0].id);assert.deepEqual(t.state().events,before.events);
+});
+test('imported quote and angle-bracket IDs stay encoded in every action attribute and persist unchanged',async()=>{
+ const requested=[];const t=await setup({lookup:async word=>{requested.push(word.normalized);return {status:'review_required'};}});
+ const imported=core.fresh(),at='2026-12-01T00:00:00Z';
+ const first=core.createBatch(imported,'book','Imported first'),second=core.createBatch(imported,'pear','Imported second');
+ first.id='batch " <first> & \' value';second.id='batch " <second> & \' value';
+ for(const [index,batch]of [first,second].entries()){batch.completedAt=at;Object.assign(imported.sessions[index],{batchId:batch.id,status:'completed',completedAt:at});}
+ const replayA=core.session(first,true),replayB=core.session(first,true);replayA.id='session " <first> & \' value';replayB.id='session " <second> & \' value';imported.sessions.push(replayA,replayB);
+ const file=JSON.stringify(imported);await t.nodes.get('#import').onchange({target:{files:[{size:file.length,text:async()=>file}]}});
+ const confirm=t.nodes.get('#importPreview').children.find(button=>button.textContent==='确认合并导入');assert(confirm);confirm.onclick();await settle();
+ t.run('active=null;render()');const html=t.nodes.get('#app').innerHTML;
+ for(const [attr,want]of [['data-resume',replayA.id],['data-resume',replayB.id],['data-replay',second.id],['data-replay-new',first.id],['data-preparation',first.id]]){
+  const matches=markupElements(html,node=>attribute(node,attr)===want);assert(matches.length,`${attr} must preserve the complete imported ID`);
+  for(const node of matches)assert(node.attrs.every(item=>['class',attr,'aria-label'].includes(item.name)),`unexpected attribute on ${attr}`);
+ }
+ assert.equal(markupElements(html,node=>attribute(node,'data-resume')===replayB.id).length,2,'home focus and list card both retain the same ID');
+ const box=t.mountPreparation(first.id);t.run('paintPreparation()');assert.equal(attribute(markupElements(box.innerHTML,node=>attribute(node,'data-prepare')!==undefined)[0],'data-prepare'),first.id);
+ t.click('data-resume',replayA.id);assert.equal(t.run('resumeId'),replayA.id);
+ t.nodes.get('#resumeActions').children.find(button=>button.textContent==='从头再学').onclick();assert.equal(t.run('active'),replayA.id);
+ const stored=t.stored();assert.deepEqual(stored.batches.filter(batch=>[first.id,second.id].includes(batch.id)),imported.batches);
+ assert(stored.sessions.some(session=>session.id===replayA.id&&session.batchId===first.id&&session.restarts===1));assert(stored.sessions.some(session=>session.id===replayB.id&&session.batchId===first.id));
+ assert.deepEqual(requested,[]);
 });

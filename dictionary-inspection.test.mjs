@@ -8,6 +8,12 @@ test('inspection reads functional-word definitions inside uns without changing t
   const r=inspectDictionaryResponse(raw,'you');assert.equal(r.status,'candidates');assert.equal(r.candidates[0].definition,'used to address a person');assert.deepEqual(r.candidates[0].examples,['You are here.']);
   assert.equal(candidatesFor(raw,'you').length,0);
 });
+test('cross references cannot hide same-sense usage definitions or leak into inspected meanings',()=>{
+ const raw=[{meta:{id:'they'},hwi:{hw:'they'},fl:'pronoun',def:[{sseq:[[['sense',{sn:'1',dt:[['uns',[[['text','used to refer to people already mentioned'],['vis',[{t:'They are here.'}]]]]],['text','{dx}compare {dxt|he||}{/dx}']]}]],[['sense',{sn:'2',dt:[['text','{bc}people in general'],['uns',[[['text','especially when the speaker is not included'],['vis',[{t:'They say it will rain.'}]]]]]]}]]]}]}];
+ const inspected=inspectDictionaryResponse(raw,'they');assert.equal(inspected.candidates[0].definition,'used to refer to people already mentioned');assert.deepEqual(inspected.candidates[0].examples,['They are here.']);
+ assert.equal(inspected.candidates[1].definition,'people in general especially when the speaker is not included');assert.deepEqual(inspected.candidates[1].examples,['They say it will rain.']);
+ assert.equal(candidatesFor(raw,'they')[0].definition,'compare he','legacy reviewed catalogue parsing remains stable');
+});
 test('different meanings with repeated sense numbers have unique inspection identifiers',()=>{
  const raw=[{meta:{id:'ice'},hwi:{hw:'ice'},fl:'noun',def:[{sseq:[[['sense',{sn:'b',dt:[['text','frozen water']]}]],[['sense',{sn:'b',dt:[['text','a dessert']]}]]]}]}];
  const r=inspectDictionaryResponse(raw,'ice');assert.equal(new Set(r.candidates.map(c=>c.senseId)).size,2);

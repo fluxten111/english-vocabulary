@@ -3,6 +3,21 @@ import {createLessonService} from './lesson-service.mjs';import {createLessonSto
 const candidate={entryId:'ice',senseId:'ice#1',headword:'ice',partOfSpeech:'noun',definition:'water frozen solid',pronunciations:[{ipa:'aɪs',accent:'US',audioId:'ice00001',url:'https://media.merriam-webster.com/audio/prons/en/us/mp3/i/ice00001.mp3'}]};
 const generated={status:'review_required',usage:{costCny:0.001},lesson:{word:'ice',partOfSpeech:'noun',definitionEn:'Water frozen solid.',definitionZh:'冰',cueEn:'Water frozen solid.',targetSense:'冰',examples:[{en:'The ice melted.',zh:'冰融化了。'},{en:'Put ice in the glass.',zh:'杯里放冰。'},{en:'There is ice outside.',zh:'外面有冰。'}],usage:[{en:'a piece of ice',zh:'一块冰'}],forms:[],confusion:[],explanationZh:'表示物质时通常不可数。'}};
 async function fixture(fn){const dir=await mkdtemp(join(tmpdir(),'lesson-service-'));try{await fn(createLessonStore(join(dir,'cache.json')));}finally{await rm(dir,{recursive:true,force:true});}}
+test('neighboring dictionary senses reach generation and review as contrast evidence without replacing the selected meaning',()=>fixture(async store=>{
+ const other={...candidate,senseId:'ice#2',definition:'an unfriendly manner',examples:['Her voice was ice.']};let reviewed;
+ const service=createLessonService({store,policyVersion:'contrast-test',inspect:async()=>({candidates:[candidate,other]}),generate:async input=>{
+  assert.equal(input.dictionaryContext.definition,'water frozen solid');assert.deepEqual(input.dictionaryContext.contrastSenses,[{senseId:'ice#2',definition:'an unfriendly manner',examples:['Her voice was ice.']}]);return generated;
+ },review:async input=>{reviewed=input;return {approved:false,revisionAllowed:false,issues:[]};}});
+ assert.equal((await service.lookup('ice')).status,'review_required');assert.equal(reviewed.candidate.definition,'water frozen solid');assert.equal(reviewed.candidate.contrastSenses[0].senseId,'ice#2');
+}));
+test('automatic wrong-sense correction retains the selected sense and its bounded contrast evidence',()=>fixture(async store=>{
+ const other={...candidate,senseId:'ice#2',definition:'an unfriendly manner',examples:['Her voice was ice.']};let revisions=0;
+ const corrected={...generated,lesson:{...generated.lesson,explanationZh:'通常不可数，表示水冻结后的物质。'}};
+ const service=createLessonService({store,policyVersion:'contrast-correction-test',inspect:async()=>({candidates:[candidate,other]}),generate:async()=>generated,
+  review:async({generated:material})=>({approved:material.lesson.explanationZh===corrected.lesson.explanationZh,method:'ai',reviewedBy:'TEST independent',reviewedAt:'2026-12-03T00:00:00Z',evidence:'TEST',issues:material.lesson.explanationZh===corrected.lesson.explanationZh?[]:[{field:'explanationZh',reasonZh:'测试：需守住当前词义',suggestionZh:'测试：只解释冻结的水'}]}),
+  revise:async input=>{revisions++;assert.equal(input.dictionaryContext.definition,'water frozen solid');assert.deepEqual(input.dictionaryContext.contrastSenses,[{senseId:'ice#2',definition:'an unfriendly manner',examples:['Her voice was ice.']}]);return corrected;}});
+ assert.equal((await service.lookup('ice')).status,'ready');assert.equal(revisions,1);
+}));
 test('uncertain review evidence cannot trigger automatic rewriting even when issues and a reviser exist',()=>fixture(async store=>{
  let revisions=0;const options={store,policyVersion:'uncertain-proof',inspect:async()=>({candidates:[candidate]}),generate:async()=>generated,
  review:async()=>({approved:false,revisionAllowed:false,issues:[{field:'reviewProtocol',reasonZh:'意见与原文冲突',suggestionZh:'先复核审核意见'}]}),revise:async()=>{revisions++;return generated;}};
@@ -97,5 +112,40 @@ test('cancellation during dictionary lookup or cached draft acquisition never st
    generate:async()=>{generations++;return generated;},review:()=>assert.fail('must not review')};
   await assert.rejects(()=>createLessonService(options).lookup('ice',{signal:controller.signal}),/CANCELLED/);assert.equal(generations,0);
  }
+}));
+test('cancelling one subscriber does not cancel another subscriber sharing the same new word',()=>fixture(async store=>{
+ let finish,generations=0,reviews=0;const a=new AbortController(),b=new AbortController();
+ const service=createLessonService({store,policyVersion:'independent-subscribers',inspect:async()=>({candidates:[candidate]}),generate:async()=>{generations++;return new Promise(resolve=>finish=resolve);},review:async()=>{reviews++;return {approved:true,reviewedBy:'TEST',reviewedAt:'2026-12-03T00:00:00Z',evidence:'TEST'};}});
+ const first=service.lookup('ice',{signal:a.signal}),second=service.lookup('ice',{signal:b.signal}),cancelled=assert.rejects(first,/CANCELLED/);
+ while(!finish)await new Promise(setImmediate);a.abort();finish(generated);await cancelled;
+ const result=await second;assert.equal(result.status,'ready');assert.equal(b.signal.aborted,false);assert.deepEqual([generations,reviews],[1,1]);
+}));
+test('all subscribers may cancel while a later caller safely resumes the saved draft',()=>fixture(async store=>{
+ let finish,generations=0,reviews=0;const a=new AbortController(),b=new AbortController();
+ const service=createLessonService({store,policyVersion:'all-subscribers-cancel',inspect:async()=>({candidates:[candidate]}),generate:async()=>{generations++;return new Promise(resolve=>finish=resolve);},review:async()=>{reviews++;return {approved:true,reviewedBy:'TEST',reviewedAt:'2026-12-03T00:00:00Z',evidence:'TEST'};}});
+ const first=service.lookup('ice',{signal:a.signal}),second=service.lookup('ice',{signal:b.signal}),cancelled=Promise.all([assert.rejects(first,/CANCELLED/),assert.rejects(second,/CANCELLED/)]);
+ while(!finish)await new Promise(setImmediate);a.abort();b.abort();const resumed=service.lookup('ice');finish(generated);await cancelled;
+ assert.equal((await resumed).status,'ready');assert.deepEqual([generations,reviews],[1,1]);assert.equal((await service.lookup('ice')).status,'ready');
+ const aborted=new AbortController();aborted.abort();await assert.rejects(()=>service.lookup('ice',{signal:aborted.signal}),/CANCELLED/);assert.deepEqual([generations,reviews],[1,1]);
+}));
+test('a restarted service reads its policy-bound ready cache before querying an unavailable dictionary',()=>fixture(async store=>{
+ let inspections=0,generations=0;const options={store,policyVersion:'cache-before-network',inspect:async()=>{inspections++;return {candidates:[candidate]};},generate:async()=>{generations++;return generated;},review:async()=>({approved:true,reviewedBy:'TEST',reviewedAt:'2026-12-03T00:00:00Z',evidence:'TEST'})};
+ const original=await createLessonService(options).lookup('ice');assert.equal(original.status,'ready');
+ const offline=createLessonService({...options,inspect:()=>assert.fail('ready cache must not require dictionary network'),generate:()=>assert.fail('cached material must not be regenerated')});
+ assert.deepEqual(await offline.lookup('ice'),original);assert.deepEqual([inspections,generations],[1,1]);
+ await assert.rejects(()=>createLessonService({...options,policyVersion:'new-policy',inspect:async()=>{throw Error('DICTIONARY_OFFLINE');}}).lookup('ice'),/DICTIONARY_OFFLINE/);
+}));
+test('cache-first rejects mismatched dictionary evidence without falling through to paid generation',()=>fixture(async store=>{
+ const options={store,policyVersion:'cache-binding',inspect:async()=>({candidates:[candidate]}),generate:async()=>generated,review:async()=>({approved:true,reviewedBy:'TEST',reviewedAt:'2026-12-03T00:00:00Z',evidence:'TEST'})};
+ await createLessonService(options).lookup('ice');const original=await store.exportBackup();
+ for(const change of [row=>row.value.admission.candidate.headword='water',row=>row.value.admission.candidate.senseId='other-sense',row=>row.value.admission.candidate.pronunciations[0].ipa='wrong']){
+  const backup=structuredClone(original),row=Object.values(backup.entries).find(x=>x.value.status==='ready');change(row);row.digest=await contentDigest({identity:row.identity,value:row.value});
+  await fixture(async restored=>{await restored.restore(backup);const before=await restored.exportBackup();await assert.rejects(()=>createLessonService({...options,store:restored,inspect:()=>assert.fail('bad ready evidence cannot become a miss'),generate:()=>assert.fail('bad ready evidence cannot cause another payment')}).lookup('ice'),/INVALID_CACHE/);assert.deepEqual(await restored.exportBackup(),before);});
+ }
+}));
+test('legacy ready rows reuse matching retained dictionary evidence without changing their immutable records',()=>fixture(async store=>{
+ const options={store,policyVersion:'legacy-cache-binding',inspect:async()=>({candidates:[candidate]}),generate:async()=>generated,review:async()=>({approved:true,reviewedBy:'TEST',reviewedAt:'2026-12-03T00:00:00Z',evidence:'TEST'})};
+ await createLessonService(options).lookup('ice');const backup=await store.exportBackup(),row=Object.values(backup.entries).find(x=>x.value.status==='ready');delete row.value.admission;row.digest=await contentDigest({identity:row.identity,value:row.value});
+ await fixture(async restored=>{await restored.restore(backup);const before=await restored.exportBackup();assert.deepEqual(await createLessonService({...options,store:restored,inspect:()=>assert.fail('retained dictionary evidence must be reused')}).lookup('ice'),row.value);assert.deepEqual(await restored.exportBackup(),before);});
 }));
 

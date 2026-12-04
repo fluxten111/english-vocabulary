@@ -1,6 +1,9 @@
 import {reviewedContent} from './review-catalog.mjs';
 import {norm} from './core.mjs';
 import {reviewedResult,inspectDictionaryResponse} from './dictionary-provider.mjs';
+import {createLessonWorker} from './lesson-worker.mjs';
+export {LessonCoordinator} from './lesson-worker.mjs';
+const lessons=createLessonWorker();
 const respond=(body,status,origin)=>new Response(JSON.stringify(body),{status,headers:{
   'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',
   'Access-Control-Allow-Origin':origin,'Vary':'Origin',
@@ -9,6 +12,7 @@ const respond=(body,status,origin)=>new Response(JSON.stringify(body),{status,he
 }});
 export function createWorker({fetcher=fetch,reviews=reviewedContent}={}) {
   return {async fetch(request,env){
+    if(new URL(request.url).pathname.startsWith('/api/'))return lessons.fetch(request,env);
     const allowed=env.ALLOWED_ORIGIN||'https://fluxten111.github.io';
     const origin=request.headers.get('Origin');
     if(origin!==allowed)return respond({code:'ORIGIN_DENIED'},403,allowed);
