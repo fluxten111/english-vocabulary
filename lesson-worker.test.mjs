@@ -78,6 +78,23 @@ test('cloud preflight exposes only the exact site, POST and content/auth headers
  assert.equal(response.status,204);assert.equal(response.headers.get('Access-Control-Allow-Origin'),origin);assert.equal(response.headers.get('Access-Control-Allow-Methods'),'POST');assert.equal(response.headers.get('Access-Control-Allow-Headers'),'Content-Type, Authorization');
  assert.equal(t.doCalls,0);assert.equal(t.calls.length,0);assert.equal((await t.send({method:'GET'})).status,404);
 });
+test('cloud runtime fetch keeps its global receiver for dictionary and model requests',async()=>{
+ const t=await fixture(),originalFetch=globalThis.fetch,receivers=[];let coordinator;
+ try{
+  globalThis.fetch=async function(url,options){
+   receivers.push(this);assert.equal(this,undefined,'runtime fetch must not receive the coordinator as this');
+   if(String(url).startsWith('https://www.dictionaryapi.com/'))return Response.json(dictionary);
+   const input=JSON.parse(JSON.parse(options.body).messages[1].content);
+   return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(input.auditMode?approved(input):lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+  };
+  coordinator=new LessonCoordinator({storage:t.storage},t.env);
+ }finally{globalThis.fetch=originalFetch;}
+ const response=await coordinator.fetch(t.request());assert.equal(response.status,200);
+ assert.equal((await response.json()).status,'ready');assert.equal(receivers.length,5);
+ assert(receivers.every(value=>value===undefined));
+ assert.equal((await coordinator.fetch(t.request({requestId:'cached'}))).status,200);
+ assert.equal(receivers.length,5,'the reviewed lesson is reused without another provider request');
+});
 test('cloud generation signs only independently approved material and reuses durable ready content after restart',async()=>{
  const t=await fixture(),response=await t.send(),body=await response.json();assert.equal(response.status,200);assert.equal(body.status,'ready');
  await checkReviewedContent({normalized:'ice'},body.content,[],[t.publicKey]);assert.equal(body.content.serviceProof.record.method,'ai');assert.equal(t.calls.length,5);assert.equal(t.quotaCalls,1);

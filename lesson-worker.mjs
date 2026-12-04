@@ -74,7 +74,7 @@ export function createLessonWorker(){return {async fetch(request,env){
 }};}
 
 export class LessonCoordinator {
- constructor(state,env,{fetcher=fetch}={}){this.state=state;this.storage=state.storage;this.env=env;this.fetcher=fetcher;this.runtime=null;this.configDigest=null;}
+ constructor(state,env,{fetcher=fetch}={}){this.state=state;this.storage=state.storage;this.env=env;this.fetcher=(...args)=>fetcher(...args);this.runtime=null;this.configDigest=null;}
  async initialize(config){
   const fingerprint=await contentDigest(config);
   if(this.runtime){if(this.configDigest!==fingerprint)throw Error('UNCONFIGURED');return this.runtime;}
