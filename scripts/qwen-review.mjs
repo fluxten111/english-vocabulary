@@ -1,7 +1,7 @@
 import {SAMPLE_MODEL,RESERVATION_CNY} from './q3b-qwen.mjs';
 import {contentDigest} from '../content.mjs';
 import {reviewDictionary,reviewFields,translationFields,reviewRequestDigest,checkFocusedReview,validBackTranslations} from './semantic-review.mjs';
-export const REVIEW_PROMPT_VERSION='20261204.1';
+export const REVIEW_PROMPT_VERSION='20261204.2';
 export const PLUS_REVIEW_MODEL='qwen3.7-plus-2026-05-26';
 export function reviewModelFor(input,config){
  if(config?.plusReviewApproved!==undefined&&typeof config.plusReviewApproved!=='boolean')throw Error('INVALID_REVIEW_MODE');
@@ -11,7 +11,7 @@ export function reviewProtocolVersion(config){
  if(config?.reviewThinking!==undefined&&typeof config.reviewThinking!=='boolean')throw Error('INVALID_REVIEW_MODE');
  if(config?.singlePlusReview!==undefined&&typeof config.singlePlusReview!=='boolean'||config?.singlePlusReview===true&&config.plusReviewApproved!==true)throw Error('INVALID_REVIEW_MODE');
  reviewModelFor({},config);
- return REVIEW_PROMPT_VERSION+(config?.plusReviewApproved===true?'-plus-20260526':'')+(config?.reviewThinking===true?(config?.singlePlusReview===true?'-comprehensive-thinking512-v1':'-thinking1024'):'')+(config?.singlePlusReview===true?'-single20261203c':'');
+ return REVIEW_PROMPT_VERSION+(config?.plusReviewApproved===true?'-plus-20260526':'')+(config?.reviewThinking===true?(config?.singlePlusReview===true?'-comprehensive-thinking1024-v2':'-thinking1024'):'')+(config?.singlePlusReview===true?'-single20261203c':'');
 }
 const system=`You are an independent English teaching-material reviewer for Chinese-speaking learners.
 You receive only dictionary evidence and one draft, never the author's conversation.
@@ -75,6 +75,14 @@ const tasks={
  establish valid usage for that sense. Never reclassify them as a contrast merely by a shared
  grammatical pattern or your intuition. Contrast entries cannot override selected positive evidence.
  When checking a claim, preserve its qualifiers: often/usually does not mean only/always.
+ For each blanket grammar assertion (always/only/never or Chinese 一律/只能/必须/不变), actively
+ test an ordinary counterexample in another tense, sentence type or construction. Do not silently
+ supply a missing present-tense restriction just because a neighboring example is in that tense.
+ Reject an unqualified rule contradicted by an ordinary valid counterexample; do not invent one
+ against a correctly scoped rule. A correct earlier example cannot repair a later false assertion.
+ Compare claimed boundaries against EVERY selected dictionary example: do not exclude a category
+ already demonstrated there, or invent natural/manufactured/context restrictions on the definition.
+ Other-sense idioms/metaphors are not evidence for teaching this selected sense.
  For EACH usage pair explicitly locate the target word's subject/object or modifier role and compare
  it with the Chinese grammatical claim. A word after the verb cannot demonstrate a claimed
  subject-before-verb pattern. Check word order, who acts on whom, and active/passive voice.
@@ -156,13 +164,13 @@ export async function reviewGeneratedSample(input,{config,approved=false,reserve
  const messages=mode==='blind_translation'?[{role:'system',content:blindSystem},{role:'user',content:JSON.stringify({auditMode:mode,fields:Object.fromEntries(translationFields(input.generated.lesson).map(key=>[key,fields[key]]))})}]:[{role:'system',content:mode==='legacy'?system:focused+'\n'+tasks[mode==='meaning_recheck'?'meaning':translation?'translation':mode]+(mode==='meaning'||mode==='meaning_recheck'?'\nReturn exactly verdict and issues.':'')},
   {role:'user',content:JSON.stringify({word:input.word,dictionary,draft:input.generated.lesson,...(mode==='legacy'?{}:{auditMode:mode,fieldPaths:Object.keys(fields),...(translation?{translationFields:translationFields(input.generated.lesson),backTranslations:input.backTranslations||[]}:{}),priorIssues:input.priorIssues||[]})})}];
  const thinking=(translation||mode==='comprehensive')&&config.reviewThinking===true;
- const thinkingBudget=mode==='comprehensive'?512:1024;
- const maxTokens=mode==='comprehensive'?(thinking?1512:1000):thinking?3424:translation||mode==='blind_translation'?2400:1200;
+ const thinkingBudget=1024;
+ const maxTokens=mode==='comprehensive'?(thinking?2024:1000):thinking?3424:translation||mode==='blind_translation'?2400:1200;
  const bytes=new TextEncoder().encode(JSON.stringify(messages)).length;if(bytes>18000)throw Error('SAMPLE_TOO_LARGE');
  if(signal?.aborted)throw Error('CANCELLED');await reserve(reservation);
  if(signal?.aborted)throw Error('CANCELLED');
  // Explicit opt-in experiment, same model and tariff. max_completion_tokens
- // includes reasoning;512/1024 thinking tokens leave1000/2400 for the answer.
+ // includes reasoning;1024 thinking tokens leave1000/2400 for the answer.
  // https://help.aliyun.com/en/model-studio/qwen-api-via-openai-chat-completions
  let response;try{response=await fetcher(base.href.replace(/\/$/,'')+'/chat/completions',{method:'POST',redirect:'error',signal:AbortSignal.timeout(thinking?90000:45000),
   headers:{Authorization:'Bearer '+config.apiKey,'Content-Type':'application/json'},body:JSON.stringify({model,messages,temperature:0,enable_thinking:thinking,...(thinking?{thinking_budget:thinkingBudget,max_completion_tokens:maxTokens}:{max_tokens:maxTokens}),response_format:{type:'json_object'}})});}catch{throw Error('QWEN_NETWORK_OR_TIMEOUT');}
