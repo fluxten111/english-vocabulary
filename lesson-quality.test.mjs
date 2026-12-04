@@ -2,20 +2,17 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {inspectLessonQuality} from './lesson-quality.mjs';
 const lesson={word:'record',targetSense:'记录',partOfSpeech:'verb',cueEn:'to store information',definitionEn:'To store information for later use.',definitionZh:'记录信息。',examples:[{en:'Record the date.',zh:'记下日期。'},{en:'We record the meeting.',zh:'我们录制会议。'},{en:'It records the temperature.',zh:'它记录温度。'}],usage:[{en:'record something',zh:'记录某事。'}],forms:[],confusion:[],explanationZh:'作为动词，表示把信息保存下来，以便以后查阅。'};
-test('unqualified mandatory article rules confuse articles with determiners and are rejected for any noun',()=>{
- for(const explanationZh of ['注意 lantern 是可数名词，单数前需加冠词 a 或 the，复数直接加 s。','作为可数名词，单数形式前必须使用冠词 a/an/the。','单数名词前需要带冠词。']){
-  const result=inspectLessonQuality({...lesson,explanationZh});
-  assert.equal(result.acceptable,false,explanationZh);assert(result.issues.some(i=>i.code==='UNSCOPED_ARTICLE_RULE'));
- }
- for(const explanationZh of ['单数可数名词通常需要限定词，例如 a/an/the、my 或 this。','单数名词前不一定需要加冠词，也可使用 my。','在本例中，单数名词前需加冠词 a，表示一盏灯。','单数名词前无需加冠词的说法也不适用于所有场景。'])assert.equal(inspectLessonQuality({...lesson,explanationZh}).acceptable,true,explanationZh);
+// Grammar meaning is deliberately outside this mechanical gate. A structural pass
+// must never be reported as semantic approval, for true OR false advice.
+const requireSemanticReview=explanationZh=>{const q=inspectLessonQuality({...lesson,explanationZh});assert.equal(q.acceptable,true,explanationZh);assert.equal(q.semanticReviewed,false,explanationZh);};
+test('mandatory article claims require independent semantic judgment, never program approval',()=>{
+ for(const text of ['注意 lantern 是可数名词，单数前需加冠词 a 或 the，复数直接加 s。','作为可数名词，单数形式前必须使用冠词 a/an/the。','单数名词前需要带冠词。','单数可数名词通常需要限定词，例如 a/an/the、my 或 this。','单数名词前不一定需要加冠词，也可使用 my。','在本例中，单数名词前需加冠词 a，表示一盏灯。','单数名词前无需加冠词的说法也不适用于所有场景。'])requireSemanticReview(text);
 });
-test('negative or disputed article claims are left to semantic review, while a separate affirmative false clause stays blocked',()=>{
- for(const explanationZh of ['单数可数名词前不总是需要加冠词，例如 my lantern 和 this lantern 都不用冠词。','单数名词前不是必须加冠词，可以说 my lantern。','“单数名词前必须加冠词”这个说法是错误的。'])assert.equal(inspectLessonQuality({...lesson,explanationZh}).acceptable,true,explanationZh);
- const mixed=inspectLessonQuality({...lesson,explanationZh:'并非所有名词都需要冠词，但单数名词前必须加冠词。'});
- assert.equal(mixed.acceptable,false);assert(mixed.issues.some(i=>i.code==='UNSCOPED_ARTICLE_RULE'));
+test('negated, disputed and mixed article claims do not get a semantic verdict from regex',()=>{
+ for(const text of ['单数可数名词前不总是需要加冠词，例如 my lantern 和 this lantern 都不用冠词。','单数名词前不是必须加冠词，可以说 my lantern。','“单数名词前必须加冠词”这个说法是错误的。','并非所有名词都需要冠词，但单数名词前必须加冠词。'])requireSemanticReview(text);
 });
-test('conditions and quoted refutations keep their scope across commas',()=>{
- for(const explanationZh of ['在没有其他限定词时，单数可数名词前需要加冠词。','单数可数名词在没有其他限定词时需要加冠词。','“单数名词前必须加冠词”，这种说法是错误的。','单数名词前通常需要加冠词，也可以用 my 或 this。'])assert.equal(inspectLessonQuality({...lesson,explanationZh}).acceptable,true,explanationZh);
+test('conditions, synonymous scopes and quoted refutations retain complete text for independent review',()=>{
+ for(const text of ['在没有其他限定词时，单数可数名词前需要加冠词。','单数可数名词在没有其他限定词时需要加冠词。','“单数名词前必须加冠词”，这种说法是错误的。','单数名词前通常需要加冠词，也可以用 my 或 this。','在 carry a lantern 这个搭配中，单数名词前需加冠词 a，表示一盏灯。'])requireSemanticReview(text);
 });
 test('dictionary POS mismatch and derived-only adjective examples or usages are blocked before semantic approval',()=>{
  const c={partOfSpeech:'adjective'},draft={...lesson,word:'reliable',partOfSpeech:'adjective',examples:[{en:'She is reliable.',zh:'她很可靠。'},{en:'This is a reliable car.',zh:'这是辆可靠的车。'},{en:'We need a reliable driver.',zh:'我们需要可靠的司机。'}],usage:[{en:'a reliable worker',zh:'可靠的员工'}]};

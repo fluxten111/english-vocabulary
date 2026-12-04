@@ -3,6 +3,16 @@ import {createLessonService} from './lesson-service.mjs';import {createLessonSto
 const candidate={entryId:'ice',senseId:'ice#1',headword:'ice',partOfSpeech:'noun',definition:'water frozen solid',pronunciations:[{ipa:'aɪs',accent:'US',audioId:'ice00001',url:'https://media.merriam-webster.com/audio/prons/en/us/mp3/i/ice00001.mp3'}]};
 const generated={status:'review_required',usage:{costCny:0.001},lesson:{word:'ice',partOfSpeech:'noun',definitionEn:'Water frozen solid.',definitionZh:'冰',cueEn:'Water frozen solid.',targetSense:'冰',examples:[{en:'The ice melted.',zh:'冰融化了。'},{en:'Put ice in the glass.',zh:'杯里放冰。'},{en:'There is ice outside.',zh:'外面有冰。'}],usage:[{en:'a piece of ice',zh:'一块冰'}],forms:[],confusion:[],explanationZh:'表示物质时通常不可数。'}};
 async function fixture(fn){const dir=await mkdtemp(join(tmpdir(),'lesson-service-'));try{await fn(createLessonStore(join(dir,'cache.json')));}finally{await rm(dir,{recursive:true,force:true});}}
+test('a structurally valid false article rule reaches independent review and rejection preserves the draft without admission',()=>fixture(async store=>{
+ const bad='注意 lantern 是可数名词，单数前需加冠词 a 或 the，复数直接加 s。',material={...generated,lesson:{...generated.lesson,explanationZh:bad}};let reviews=0,generations=0;
+ const options={store,policyVersion:'article-semantic-boundary',inspect:async()=>({candidates:[candidate]}),generate:async()=>{generations++;return material;},revise:async()=>assert.fail('a non-revisable rejection must not rewrite the draft'),review:async input=>{
+  reviews++;assert.equal(input.generated.lesson.explanationZh,bad);
+  return {approved:false,revisionAllowed:false,method:'ai',issues:[{field:'explanationZh',quote:bad,reasonZh:'冠词不是所有限定词；my 和 this 也可使用。',suggestionZh:'区分冠词和限定词。'}]};
+ }};
+ const result=await createLessonService(options).lookup('ice');assert.equal(result.status,'review_required');assert.equal(result.content,undefined);assert.equal(reviews,1);
+ const retained=Object.values((await store.exportBackup()).entries);assert(retained.some(row=>row.value.generated?.lesson?.explanationZh===bad));assert(!retained.some(row=>row.value.status==='ready'));
+ assert.equal((await createLessonService(options).lookup('ice')).status,'review_required');assert.equal(reviews,1);assert.equal(generations,1);
+}));
 test('neighboring dictionary senses reach generation and review as contrast evidence without replacing the selected meaning',()=>fixture(async store=>{
  const other={...candidate,senseId:'ice#2',definition:'an unfriendly manner',examples:['Her voice was ice.']};let reviewed;
  const service=createLessonService({store,policyVersion:'contrast-test',inspect:async()=>({candidates:[candidate,other]}),generate:async input=>{
