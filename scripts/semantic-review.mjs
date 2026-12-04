@@ -2,7 +2,11 @@ import {contentDigest} from '../content.mjs';
 const normalize=s=>s.trim().replace(/\s+/g,' ').toLowerCase();
 export function reviewDictionary(candidate){
  const d=Object.fromEntries(['entryId','senseId','partOfSpeech','definition'].map(k=>[k,candidate[k]]));
- d.examples=(candidate.examples||[]).filter(x=>typeof x==='string').slice(0,4).map(x=>x.slice(0,500));
+ d.examples=[];let characters=0;
+ for(const example of candidate.examples||[]){
+  if(typeof example!=='string'||!example.trim()||example.length>500||characters+example.length>2000)continue;
+  d.examples.push(example);characters+=example.length;if(d.examples.length===16)break;
+ }
  if(candidate.contrastSenses?.length)d.contrastSenses=candidate.contrastSenses;
  return d;
 }

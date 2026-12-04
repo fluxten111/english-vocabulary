@@ -3,6 +3,7 @@ import {contentDigest,checkReviewedContent} from '../content.mjs';
 import {audioUrl} from '../dictionary-provider.mjs';
 import {prepareLesson} from './prepare-lesson.mjs';
 import {compileReviewedMaterial} from './lesson-material.mjs';
+import {reviewDictionary} from './semantic-review.mjs';
 // Backend orchestration: providers and the admission decision are explicit dependencies.
 // No default reviewer, implicit paid retry, client secret or preselected word whitelist.
 export function createLessonService({inspect,generate,review,revise,store,policyVersion,generationVersion,reviewVersion='20261201.1'}){
@@ -79,9 +80,7 @@ export function createLessonService({inspect,generate,review,revise,store,policy
    const key={...identity,version:'correction-20261201.1-'+await contentDigest({candidate,policyVersion,draft:generated.lesson,issues:decision.issues})};
    const previous=generated,issues=decision.issues;
    const corrected=await store.getOrCreate(key,async()=>{
-    live();const dictionaryContext=Object.fromEntries(['entryId','senseId','partOfSpeech','definition'].map(k=>[k,candidate[k]]));
-    dictionaryContext.examples=(candidate.examples||[]).filter(x=>typeof x==='string').slice(0,4).map(x=>x.slice(0,500));
-    if(candidate.contrastSenses?.length)dictionaryContext.contrastSenses=candidate.contrastSenses;
+    live();const dictionaryContext=reviewDictionary(candidate);
     return {generated:await revise({word,targetSenseHint:candidate.definition,dictionaryContext,revision:{draft:previous.lesson,issues}},{signal})};
    });live();generated=corrected.value.generated;
    if(generated?.status!=='review_required')return {status:'review_required',reason:'讲解修正未通过质量检查，原词表与材料已保留。'};
