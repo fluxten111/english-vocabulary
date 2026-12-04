@@ -22,14 +22,18 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
-      - name: Check syntax
-        run: node --check app.mjs
-      - name: Run regression checks
-        run: node --test *.test.mjs
+      - name: Install locked check dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run full checks
+        run: npm run ci
+      - name: Prepare tracked site files
+        run: |
+          mkdir -p "$RUNNER_TEMP/pages"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/pages"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: '.'
+          path: ${{ runner.temp }}/pages
       - name: Publish after checks pass
         id: deployment
         uses: actions/deploy-pages@v4
