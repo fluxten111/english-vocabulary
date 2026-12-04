@@ -16,11 +16,13 @@ const messages = {
   SAVE_FAILED:'内容尚未确认保存，已停止准备。请先处理保存问题。',
   INVALID_RESPONSE:'返回内容与请求或核对记录不一致，未作为学习内容使用。',
   REVIEW_REQUIRED:'这个词的可靠录音或教学内容尚待补充核对；当前位置已保留。',
+  RECALLED_CONTENT:'这份讲解发现了错误，需要重新生成并核对。原词表和学习记录已保留。',
   NOT_FOUND:'词典没有找到匹配词条。',
   QUOTA:'词典查询额度或频率已达上限，请稍后再试。',
   INTERRUPTED:'上次准备已中断；没有任务正在后台运行，可重试未完成内容。'
 };
 export const preparationMessage = code => messages[code] || '内容暂未准备好。';
+export const isRecalledContent=(content,ids=[])=>typeof content?.reviewId==='string'&&Array.isArray(ids)&&ids.includes(content.reviewId);
 export function canonical(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
@@ -81,6 +83,11 @@ export async function validatePreparedResponse(word, response, requestId, review
   return response;
 }
 export function createDictionaryClient(config, {fetcher = fetch, reviews = [], lessons = {}, getAccessToken=()=>''} = {}) {
+  async function accept(word,body,requestId){
+    const result=await validatePreparedResponse(word,body,requestId,reviews,config.servicePublicKeys||[]);
+    if(result.status==='ready'&&isRecalledContent(result.content,config.recalledReviewIds))throw fail('RECALLED_CONTENT',messages.RECALLED_CONTENT);
+    return result;
+  }
   function remotePreflight() {
     if (!config.apiBase) throw fail('UNCONFIGURED',messages.UNCONFIGURED);
     if (!config.automaticQueriesApproved || !config.contentRetentionApproved)
@@ -99,8 +106,8 @@ export function createDictionaryClient(config, {fetcher = fetch, reviews = [], l
   const lookup = async (word,{signal,requestId}) => {
     if (signal?.aborted) throw signal.reason || cancelled();
     const local=Object.hasOwn(lessons,word.normalized) ? lessons[word.normalized] : null;
-    if(local) return validatePreparedResponse(word,{schema:1,requestId,wordId:word.id,
-      normalizedForm:word.normalized,provider:'merriam-webster/learners',status:'ready',content:structuredClone(local)},requestId,reviews,config.servicePublicKeys||[]);
+    if(local&&!isRecalledContent(local,config.recalledReviewIds)) return accept(word,{schema:1,requestId,wordId:word.id,
+      normalizedForm:word.normalized,provider:'merriam-webster/learners',status:'ready',content:structuredClone(local)},requestId);
     if(Object.keys(lessons).length && (!config.apiBase || !config.automaticQueriesApproved || !config.contentRetentionApproved))
       return {schema:1,requestId,wordId:word.id,normalizedForm:word.normalized,provider:'merriam-webster/learners',status:'review_required'};
     const endpoint=remotePreflight();
@@ -118,7 +125,7 @@ export function createDictionaryClient(config, {fetcher = fetch, reviews = [], l
     const text = await response.text();
     if (text.length > 1000000) throw fail('INVALID_RESPONSE',messages.INVALID_RESPONSE);
     let body;try { body = JSON.parse(text); } catch { throw fail('INVALID_RESPONSE',messages.INVALID_RESPONSE); }
-    return validatePreparedResponse(word,body,requestId,reviews,config.servicePublicKeys||[]);
+    return accept(word,body,requestId);
   };
   lookup.preflight=preflight;
   return lookup;

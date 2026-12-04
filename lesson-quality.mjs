@@ -13,6 +13,7 @@ export function inspectLessonQuality(lesson,dictionaryContext){
   if(/[əɪʊɔæɑɒʌɜɚɝʃʒθðŋˈˌːˑ]/u.test(text)||latinPhonetics.test(text)||standalonePhonetics.test(transcriptionText))add('GENERATED_PHONETICS','发音和音标必须取自词典，不能由AI编写。');
   const chinese=[lesson.definitionZh,lesson.explanationZh,...(lesson.examples||[]).map(x=>x.zh),...(lesson.usage||[]).map(x=>x.zh),...(lesson.forms||[]).map(x=>x.noteZh),...(lesson.confusion||[]).map(x=>x.differenceZh)];
   if(chinese.some(x=>typeof x!=='string'||!/[\u3400-\u9fff]/u.test(x)))add('CHINESE_REQUIRED','中文讲解或译文缺失。');
+  // Grammar claims require independent semantic review, never a regex verdict.
   const examples=(lesson.examples||[]).map(x=>typeof x.en==='string'?norm(x.en):'');
   if(dictionaryContext?.partOfSpeech&&norm(lesson.partOfSpeech||'')!==norm(dictionaryContext.partOfSpeech))add('DICTIONARY_POS_MISMATCH','讲解词性与本次词典词义不一致。');
   // Fixed-form teaching rows demonstrate the headword itself, not a derivation.

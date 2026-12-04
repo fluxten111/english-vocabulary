@@ -15,7 +15,7 @@ import {createPlayback} from './media.mjs';
 import {reviewedLessons as catalogLessons} from './review-catalog.mjs';
 const actualInputCheck=createInputChecker({fetcher:async()=>new Response(fs.readFileSync(new URL('./assets/spelling-en-us.txt',import.meta.url),'utf8'))});
 const settle=async()=>{for(let i=0;i<15;i++)await new Promise(setImmediate)};
-async function setup({textOnly=false,phase='sound',lessonForm,secondMissing=false,allMissing=false,capturePendingAudit=false,backfillFirst=false,lookup,mediaDevices,mediaRecorder,auditDelayMs=0,feedbackService=null,inputChecker=null,audioPlay=null,hidden=false,autoFlushPlayback=true}={}){
+async function setup({recalledReviewIds=[],textOnly=false,phase='sound',lessonForm,secondMissing=false,allMissing=false,capturePendingAudit=false,backfillFirst=false,lookup,mediaDevices,mediaRecorder,auditDelayMs=0,feedbackService=null,inputChecker=null,audioPlay=null,hidden=false,autoFlushPlayback=true}={}){
   const db=core.fresh();core.createBatch(db,`${lessonForm||'worda'},wordb`,'TEST ONLY');const reviews=[];
   const contents=[];
   for(const [i,w]of db.words.entries()){
@@ -48,7 +48,7 @@ async function setup({textOnly=false,phase='sound',lessonForm,secondMissing=fals
     navigator:{mediaDevices:mediaDevices||{getUserMedia:async()=>{throw Error('denied')}}},
     createRecorder:options=>createRecorder({...options,getStream:()=>ctx.navigator.mediaDevices.getUserMedia({audio:true}),createMediaRecorder:stream=>new ctx.MediaRecorder(stream),makeUrl:()=>'blob:test-only',revokeUrl:()=>{},createAudio:url=>{const a={url,pause(){},play:()=>Promise.resolve()};ownAudios.push(a);return a;}}),
     MediaRecorder:mediaRecorder||class{constructor(stream){this.stream=stream;this.state='inactive'}start(){this.state='recording'}stop(){this.state='inactive'}},
-    lessonDetailMarkup,reviewedContent:reviews,reviewedLessons:backfillFirst?{[db.words[0].normalized]:contents[0]}:{},contentConfig:{textOnly,apiBase:'https://test.invalid',automaticQueriesApproved:true,contentRetentionApproved:true},
+    lessonDetailMarkup,reviewedContent:reviews,reviewedLessons:backfillFirst?{[db.words[0].normalized]:contents[0]}:{},contentConfig:{recalledReviewIds,textOnly,apiBase:'https://test.invalid',automaticQueriesApproved:true,contentRetentionApproved:true},
     createPlayback:options=>createPlayback({...options,setTimer:(fn,delayMs)=>{mediaTimers.set(++mediaTimer,{fn,delayMs});return mediaTimer},clearTimer:id=>mediaTimers.delete(id),createAudio:url=>{const a={url,paused:false,playCalls:0,play(){this.playCalls++;if(audioPlay)return audioPlay(this,audios.indexOf(this));this.paused=false;this.onplaying?.();return Promise.resolve()},pause(){this.paused=true;this.onpause?.()}};audios.push(a);return a}}),
     createDictionaryClient:()=>async(word,args)=>{
       if(lookup)return lookup(word,args,contents,reviews);
@@ -67,6 +67,23 @@ async function setup({textOnly=false,phase='sound',lessonForm,secondMissing=fals
   const mountPreparation=batchId=>{const box=make('preparation');box.dataset.preparation=batchId;box.querySelector=()=>null;document.querySelectorAll=selector=>selector==='[data-preparation]'?[box]:[];return box;};
   return{click,mountPreparation,stored:()=>JSON.parse(stored),ctx,nodes,audios,ownAudios,db,contents,pendingAuditHtml,reviews,button,scrolls,anchors,advancePlayback,feedbackStarted,feedbackDone:()=>Promise.all(ctx.__feedbackTasks),element:pred=>{const walk=n=>pred(n)?n:(n.children||[]).map(walk).find(Boolean);return walk(nodes.get('#lesson'));},get preparer(){return preparer},get rootWrites(){return rootWrites},state:()=>JSON.parse(vm.runInContext('JSON.stringify(db)',ctx)),run:code=>{const value=vm.runInContext(code,ctx);flushPlayback();return value}};
 }
+test('a verified recall blocks learning without automatic payment and explicitly replaces only the recalled material',async()=>{
+ const requested=[];const t=await setup({recalledReviewIds:['review-0'],lookup:async(word,args,contents,reviews)=>{
+  requested.push(word.normalized);const next={...contents[0],reviewId:'corrected-review',definition:'An independently corrected meaning.'};
+  reviews.push({...reviews[0],id:next.reviewId,digest:await content.contentDigest(next)});
+  return content.validatePreparedResponse(word,{schema:1,requestId:args.requestId,wordId:word.id,normalizedForm:word.normalized,provider:'merriam-webster/learners',status:'ready',content:next},args.requestId,reviews);
+ }});
+ const before=t.state();assert.deepEqual(requested,[]);assert.equal(t.run('usable(db.words[0])'),false);assert.equal(t.run('usable(db.words[1])'),true);
+ assert.equal(before.words[0].content.reviewId,'review-0');t.run('startPreparation(db.batches[0].id)');await t.preparer.run(before.batches[0].id);await settle();
+ const after=t.state();assert.deepEqual(requested,['worda']);assert.equal(after.words[0].content.reviewId,'corrected-review');assert.equal(t.run('usable(db.words[0])'),true);
+ assert.deepEqual(after.sessions,before.sessions);assert.deepEqual(after.events,before.events);assert.deepEqual(after.words.map(w=>w.id),before.words.map(w=>w.id));assert.deepEqual(after.words[1],before.words[1]);
+});
+test('a failed recall refresh keeps old content and history; a tampered recalled record cannot trigger paid replacement',async()=>{
+ let calls=0;const t=await setup({recalledReviewIds:['review-0'],lookup:async()=>{calls++;throw Object.assign(Error('invalid response'),{code:'INVALID_RESPONSE'});}});const before=t.state();
+ t.run('startPreparation(db.batches[0].id)');await t.preparer.run(before.batches[0].id);await settle();assert.equal(calls,1);
+ assert.deepEqual(t.state().words,before.words);assert.deepEqual(t.state().sessions,before.sessions);assert.deepEqual(t.state().events,before.events);
+ t.run("db.words[0].content.definition='Unrecognized local edit'");await t.run('auditStoredContent()');t.run('startPreparation(db.batches[0].id,true)');await t.preparer.run(before.batches[0].id);await settle();assert.equal(calls,1);assert.equal(t.state().words[0].content.definition,'Unrecognized local edit');
+});
 test('startup restores known local content without generating an unknown word from the same saved list',async()=>{
  const requested=[];const t=await setup({allMissing:true,backfillFirst:true,lookup:async(word,args,contents,reviews)=>{
   requested.push(word.normalized);return content.validatePreparedResponse(word,{schema:1,requestId:args.requestId,wordId:word.id,normalizedForm:word.normalized,provider:'merriam-webster/learners',status:'ready',content:contents[word.normalized==='worda'?0:1]},args.requestId,reviews);

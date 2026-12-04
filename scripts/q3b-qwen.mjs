@@ -4,7 +4,7 @@ import {inspectLessonQuality} from '../lesson-quality.mjs';
 
 export const SAMPLE_MODEL='qwen3.7-flash-2026-07-15';
 export const PLUS_GENERATION_MODEL='qwen3.7-plus-2026-05-26';
-export const GENERATION_PROMPT_VERSION='20261204.4';
+export const GENERATION_PROMPT_VERSION='20261204.5';
 export const RESERVATION_CNY=0.01;
 export function generationModelFor(config){
  if(config?.plusGenerationApproved!==undefined&&typeof config.plusGenerationApproved!=='boolean')throw Error('INVALID_GENERATION_MODE');
@@ -25,6 +25,9 @@ definitionEn, definitionZh, examples (exactly three {en,zh} in different context
 usage (one or more {en,zh}), forms ({form,noteZh}[]), confusion ({word,differenceZh}[]), explanationZh.
 Use simple natural English, matching Chinese translations, useful grammar/collocations and
 appropriate usage limitations. Do not pad with repetitive definitions. Forms/confusion can be empty.
+Distinguish determiners from articles: singular countable nouns can take a/an/the OR possessive
+or demonstrative determiners (my/this). Never claim they must have an article; explain the actual
+example or state the general determiner rule accurately, including a versus an if relevant.
 All fields ending in Zh must be written in Chinese. Explain a usable grammar pattern with its
 meaning, not just list unrelated words. Do NOT write phonetic transcriptions anywhere, including
 explanationZh: the dictionary supplies them separately. Never invent plural senses or word families.
