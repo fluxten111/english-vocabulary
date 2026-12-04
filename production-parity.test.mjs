@@ -1,10 +1,18 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {contentConfig} from './config.mjs';
 import {reviewedLessons,reviewedContent} from './review-catalog.mjs';
 import {reviewedLessons as oldLessons,reviewedContent as oldReviews} from './legacy-catalog.mjs';
 import {createDictionaryClient,reviewedUpgrade,checkReviewedContent} from './content.mjs';
 import {fresh,createBatch,act,transaction} from './core.mjs';
+test('the deployed lesson runtime supports rejecting credential-bearing upstream redirects',async()=>{
+ const config=await readFile(new URL('./wrangler.toml',import.meta.url),'utf8');
+ const flags=config.match(/^compatibility_flags\s*=\s*(\[[^\n]*\])/m);
+ assert(flags,'the retained compatibility date needs explicit fetch redirect error support');
+ assert(JSON.parse(flags[1]).includes('fetch_redirect_error'));
+ assert(!JSON.parse(flags[1]).includes('no_fetch_redirect_error'));
+});
 test('published client targets the protected text lesson API and can start a real remote lookup',()=>{
  assert.equal(contentConfig.generationEnabled,true);assert.equal(contentConfig.textOnly,true);
  assert.equal(contentConfig.generationRequiresAccessCode,true);assert.match(contentConfig.apiBase,/^https:\/\/[^/]+\/api$/);

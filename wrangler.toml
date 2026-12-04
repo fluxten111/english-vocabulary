@@ -1,6 +1,7 @@
 name = "vocabulary-dictionary"
 main = "dictionary-worker.mjs"
 compatibility_date = "2026-10-28"
+compatibility_flags = ["fetch_redirect_error"]
 workers_dev = true
 
 [vars]
