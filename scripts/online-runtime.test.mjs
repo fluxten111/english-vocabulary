@@ -101,7 +101,7 @@ for(const boundary of ['generate','review','blind_translation','translation','co
  const dir=await mkdtemp(join(tmpdir(),'runtime-save-failure-'));try{
   const candidate={headword:'ice',entryId:'ice',senseId:'ice#1',partOfSpeech:'noun',definition:'frozen water',pronunciations:[{ipa:'aɪs',accent:'US',audioId:'ice00001',url:'https://media.merriam-webster.com/audio/prons/en/us/mp3/i/ice00001.mp3'}]};
   const lesson={status:'candidate',reasonZh:'',word:'ice',targetSense:'frozen water',partOfSpeech:'noun',cueEn:'Frozen water.',definitionEn:'Water that is frozen.',definitionZh:'冰',examples:[{en:'The ice melted.',zh:'冰化了。'},{en:'Put ice in the glass.',zh:'往杯里放冰。'},{en:'There is ice outside.',zh:'外面有冰。'}],usage:[{en:'a piece of ice',zh:'一块冰'}],forms:[],confusion:[],explanationZh:'通常不可数。'};
-  const corrected={...lesson,explanationZh:'通常不可数，用 a piece of ice 表示一块。'};
+  const corrected={...lesson,explanationZh:'通常不可数，可以用表示单独一块的量词结构来计量。'};
   let calls=0,preserved=false,failedSave=false;const stages=[],failureAt={generate:1,review:2,blind_translation:3,translation:4,correction:3}[boundary];const file=join(dir,'online-lessons.json'),options={directory:dir,origin:'http://127.0.0.1:8810',admissionApproved:true,config:{apiKey:'TEST',baseUrl:'https://test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',model:'qwen3.7-flash-2026-07-15'},inspect:async()=>({candidates:[candidate]}),fetcher:async(url,request)=>{
    calls++;const input=JSON.parse(JSON.parse(request.body).messages[1].content);
    stages.push(input.auditMode??(input.revision?'correction':'generate'));

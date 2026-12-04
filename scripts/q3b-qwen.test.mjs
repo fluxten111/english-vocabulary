@@ -31,6 +31,12 @@ test('generation preserves mixed optional teaching and raw evidence for independ
  const rawOutput=JSON.stringify(draft),result=await sample.generateSample(input,{config,approved:true,reserve:async()=>{},fetcher:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:rawOutput}}],usage:{prompt_tokens:100,completion_tokens:50}})});
  assert.deepEqual(result.lesson,draft);assert.equal(result.rawOutput,rawOutput);assert.equal(result.status,'review_required');assert.equal(result.checked,false);
 });
+test('generation preserves and rejects an unpaired English fragment in Chinese explanation before review',async()=>{
+ const draft={...lesson,explanationZh:'搭配 graze in a meadow 表示在草地上放牧。'},rawOutput=JSON.stringify(draft);
+ const result=await sample.generateSample(input,{config,approved:true,reserve:async()=>{},fetcher:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:rawOutput}}],usage:{prompt_tokens:100,completion_tokens:50}})});
+ assert.equal(result.status,'quality_rejected');assert.equal(result.checked,false);assert.equal(result.quality.semanticReviewed,false);
+ assert(result.quality.issues.some(x=>x.code==='EXPLANATION_LANGUAGE'));assert.deepEqual(result.lesson,draft);assert.equal(result.rawOutput,rawOutput);
+});
 test('later selected dictionary examples reach generation without increasing the total evidence bound',async()=>{
  const dictionaryContext={entryId:'ice',senseId:'ice#1',partOfSpeech:'noun',definition:'frozen water',examples:Array.from({length:6},(_,i)=>`Source example ${i+1} with ice.`)};
  const options={config,approved:true,reserve:async()=>{},fetcher:async(url,request)=>{
