@@ -1,7 +1,7 @@
 import {SAMPLE_MODEL,RESERVATION_CNY} from './q3b-qwen.mjs';
 import {contentDigest} from '../content.mjs';
 import {reviewDictionary,reviewFields,translationFields,reviewRequestDigest,checkFocusedReview,validBackTranslations} from './semantic-review.mjs';
-export const REVIEW_PROMPT_VERSION='20261204.3';
+export const REVIEW_PROMPT_VERSION='20261204.4';
 export const PLUS_REVIEW_MODEL='qwen3.7-plus-2026-05-26';
 export function reviewModelFor(input,config){
  if(config?.plusReviewApproved!==undefined&&typeof config.plusReviewApproved!=='boolean')throw Error('INVALID_REVIEW_MODE');
@@ -68,9 +68,11 @@ const tasks={
  comprehensive:`Audit the ENTIRE draft in one independent pass: selected dictionary sense/POS,
  grammatical statements, genuine inflections versus derivatives, EVERY English example and usage
  row, and EVERY Chinese meaning, translation and explanation. Read complete paired sentences.
- contrastSenses are OTHER dictionary senses, supplied only to identify boundaries: an example
- explicitly belonging to one of them cannot be approved as teaching the selected sense. Do not
- merge a broad familiar construction into a narrowly selected sense just because it is fluent.
+ contrastSenses are OTHER dictionary senses and may OVERLAP the selected sense; they are NOT
+ mutually exclusive categories. Reject another-sense use only when its actual meaning is unsupported
+ by the selected definition and positive examples. Appearing under another sense is insufficient
+ evidence to exclude it here. Do not invent natural/artificial, size or purpose distinctions to
+ separate overlapping senses, including softer claims like primarily/mainly/more focused on.
  Evidence priority: the SELECTED sense's actual examples and their transparent paraphrases
  establish valid usage for that sense. Never reclassify them as a contrast merely by a shared
  grammatical pattern or your intuition. Contrast entries cannot override selected positive evidence.

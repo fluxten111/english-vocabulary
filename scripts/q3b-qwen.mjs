@@ -4,7 +4,7 @@ import {inspectLessonQuality} from '../lesson-quality.mjs';
 
 export const SAMPLE_MODEL='qwen3.7-flash-2026-07-15';
 export const PLUS_GENERATION_MODEL='qwen3.7-plus-2026-05-26';
-export const GENERATION_PROMPT_VERSION='20261204.3';
+export const GENERATION_PROMPT_VERSION='20261204.4';
 export const RESERVATION_CNY=0.01;
 export function generationModelFor(config){
  if(config?.plusGenerationApproved!==undefined&&typeof config.plusGenerationApproved!=='boolean')throw Error('INVALID_GENERATION_MODE');
@@ -60,8 +60,12 @@ omit that row; two accurate, explained common patterns are better than broad cov
 cueEn is a short hint that must not contain the target spelling. Mark mnemonics as mnemonics.
 Before writing, anchor the lesson to dictionaryContext.definition, partOfSpeech and examples.
 If contrastSenses are supplied, they are OTHER dictionary senses, not extra meanings to teach.
-Keep every example, pattern and explanation within the selected sense; do not import a familiar
-construction explicitly assigned to another sense. Translate every noun at its actual scope;
+Dictionary senses can overlap: their labels do NOT make them mutually exclusive categories.
+Occurrence under another sense is not evidence that an expression is excluded here. The selected
+definition and its positive examples establish what belongs here; never invent a distinction or
+natural/artificial, size or purpose restriction to separate overlapping senses. Exclude a use only
+when its actual meaning is unsupported by the selected sense, not merely listed elsewhere.
+Translate every noun at its actual scope;
 do not add a narrower species, location, profession or relationship absent from the English.
 Omit unsupported claims ranking synonyms by frequency or intensity. Prefer a clear supported
 grammar or meaning distinction over an invented subtle comparison.
