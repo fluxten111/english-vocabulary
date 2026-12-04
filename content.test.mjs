@@ -1,6 +1,12 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {createPreparer,createDictionaryClient,validatePreparedResponse,checkReviewedContent,contentDigest,MAX_WAIT_MS} from './content.mjs';
 import {fresh,createBatch,ready} from './core.mjs';
+test('an explicit auth denial invalidates only the session sent with that request',async()=>{
+ let token='A'.repeat(43),resolve;const denied=[];
+ const client=createDictionaryClient({apiBase:'https://service.example/api',automaticQueriesApproved:true,contentRetentionApproved:true,generationRequiresAccessCode:true},{getAccessToken:()=>token,onAccessDenied:value=>denied.push(value),fetcher:()=>new Promise(r=>{resolve=r;})});
+ const pending=client({id:'one',surface:'ice',normalized:'ice'},{requestId:'one'});token='B'.repeat(43);resolve(Response.json({code:'ACCESS_DENIED'},{status:403}));
+ await assert.rejects(()=>pending,e=>e.code==='ACCESS_REQUIRED');assert.deepEqual(denied,['A'.repeat(43)]);
+});
 test('recalled reviewed content cannot be readmitted from a remote or local cache; a new verified review is accepted',async()=>{
  const t=await reviewed();const config={apiBase:'https://service.example/api',automaticQueriesApproved:true,contentRetentionApproved:true,recalledReviewIds:[t.content.reviewId]};
  const options={requestId:'request-one'},fetcher=async()=>new Response(JSON.stringify(t.response));

@@ -1,17 +1,19 @@
-import {createInputChecker,inspectInput} from './spelling.mjs?v=20261204-v012-recall';
-import {createFeedbackClient,feedbackRequest} from './sentence-feedback.mjs?v=20261204-v012-recall';
-import {createRecorder} from './recording.mjs?v=20261204-v012-recall';
-import {fresh,parse,scanInput,splitPhraseInput,norm,originalGroupWords,deferUnavailable,createBatch,session,selectContinueSession,getOrCreateReplay,currentId,ready,act,validate,merge,transaction,latestSentenceEvent,addSentenceFeedback,reviseSentence} from './core.mjs?v=20261204-v012-recall';
-import {createPlayback} from './media.mjs?v=20261204-v012-recall';
-import {createPreparer,createDictionaryClient,checkReviewedContent,reviewedUpgrade,canonical,preparationMessage,isRecalledContent} from './content.mjs?v=20261204-v012-recall';
-import {contentConfig,sentenceFeedbackConfig} from './config.mjs?v=20261204-v012-recall';
-import {reviewedContent,reviewedLessons} from './review-catalog.mjs?v=20261204-v012-recall';
-import {lessonDetailMarkup} from './lesson-detail.mjs?v=20261204-v012-recall';
+import {createInputChecker,inspectInput} from './spelling.mjs?v=20261204-v012-login';
+import {createFeedbackClient,feedbackRequest} from './sentence-feedback.mjs?v=20261204-v012-login';
+import {createRecorder} from './recording.mjs?v=20261204-v012-login';
+import {fresh,parse,scanInput,splitPhraseInput,norm,originalGroupWords,deferUnavailable,createBatch,session,selectContinueSession,getOrCreateReplay,currentId,ready,act,validate,merge,transaction,latestSentenceEvent,addSentenceFeedback,reviseSentence} from './core.mjs?v=20261204-v012-login';
+import {createPlayback} from './media.mjs?v=20261204-v012-login';
+import {createPreparer,createDictionaryClient,checkReviewedContent,reviewedUpgrade,canonical,preparationMessage,isRecalledContent} from './content.mjs?v=20261204-v012-login';
+import {contentConfig,sentenceFeedbackConfig} from './config.mjs?v=20261204-v012-login';
+import {reviewedContent,reviewedLessons} from './review-catalog.mjs?v=20261204-v012-login';
+import {lessonDetailMarkup} from './lesson-detail.mjs?v=20261204-v012-login';
+import {createGenerationLogin} from './generation-login.mjs?v=20261204-v012-login';
 const $=s=>document.querySelector(s), app=$('#app'), error=$('#error');
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const checkInput=createInputChecker();
 let inputCheckVersion=0,inputCheckController=null;
-let generationAccessCode='';
+function loginStorage(kind){try{return kind==='local'?localStorage:sessionStorage;}catch{return undefined;}}
+const generationLogin=createGenerationLogin(contentConfig,{local:loginStorage('local'),session:loginStorage('session'),onChange:()=>paintGenerationLogin()});
 let db=fresh(),active=null,resumeId=null,draft='',inputOriginal=null,inputSourceLocked=false,name='',preview=null,incoming=null,loadFailed=false,filter='all';
 let pageEpoch=0,mediaControls=null,recordControls=null,pronunciationControls=null,waitingControls=null,lastRenderedPosition=null,teachingAutoplayOwner=null;
 const checkedContent=new Map(),pendingContentUpgrades=new Map();
@@ -86,7 +88,7 @@ async function auditStoredContent(){
   applyContentUpgrades();
   paintPreparation();
 }
-const dictionaryLookup=createDictionaryClient(contentConfig,{reviews:reviewedContent,lessons:reviewedLessons,getAccessToken:()=>generationAccessCode});
+const dictionaryLookup=createDictionaryClient(contentConfig,{reviews:reviewedContent,lessons:reviewedLessons,getAccessToken:()=>generationLogin.getToken(),onAccessDenied:token=>generationLogin.invalidate(token)});
 const preparer=createPreparer({
   requestWaitMs:contentConfig.localPreview||contentConfig.generationEnabled?60000:15000,
   getBatch:id=>db.batches.find(b=>b.id===id),
@@ -516,11 +518,19 @@ render()}},$('#importPreview'),'primary')}catch(e){incoming=null;$('#importPrevi
 window.addEventListener('hashchange',()=>{active=null;resumeId=null;render();});
 $('#feedbackReconnect').onclick=()=>void probeSentenceFeedback();
 $('#generationService').hidden=!contentConfig.generationEnabled;
-$('#setGenerationAccess').onclick=()=>{
-  const field=$('#generationAccess'),token=field.value.trim(),status=$('#generationAccessStatus');
-  if(!/^[A-Za-z0-9_-]{43,128}$/.test(token)){status.textContent='访问码格式不正确，请完整粘贴生成服务访问码。';return;}
-  generationAccessCode=token;field.value='';status.textContent='访问码已设置，仅在本次打开中使用。请回到词表点击生成。';
+function paintGenerationLogin(message){
+ const loggedIn=!!generationLogin.getToken();$('#generationLoginForm').hidden=loggedIn;$('#logoutGenerationLogin').hidden=!loggedIn;
+ $('#generationAccessStatus').textContent=message||(loggedIn?'已登录，可以生成学习内容。':'请用你设置的网站密码登录。');
+}
+$('#generationLoginForm').onsubmit=async event=>{
+ event.preventDefault();const field=$('#generationAccess'),remember=$('#rememberGenerationLogin'),button=$('#setGenerationAccess');
+ if(button.disabled)return;field.disabled=remember.disabled=button.disabled=true;
+ try{const result=await generationLogin.login(field.value,remember.checked===true);field.value='';paintGenerationLogin(result.saved?'已登录，刷新后无需重新输入密码。':'已登录，但浏览器未能保存登录状态；刷新后请重新登录。');}
+ catch(error){paintGenerationLogin(({LOGIN_FAILED:'密码不正确，请重试。',LOGIN_RATE_LIMIT:'尝试次数较多，请15分钟后再试。',INVALID_LOGIN:'请输入8至128个字符的网站密码。',CANCELLED:'本次登录已取消。'})[error.code]||'暂时无法登录，请稍后重试。');}
+ finally{field.disabled=remember.disabled=button.disabled=false;}
 };
+$('#logoutGenerationLogin').onclick=async()=>{const result=await generationLogin.logout();paintGenerationLogin(result.revoked?'已退出登录。':'已退出此设备，网络暂未确认退出；你可以稍后重新登录。');};
+paintGenerationLogin();
 render();
 void probeSentenceFeedback();
 void auditStoredContent();

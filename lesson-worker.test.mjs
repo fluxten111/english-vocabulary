@@ -16,6 +16,35 @@ class MemoryStorage {
 const identity={word:'ice',senseId:'ice#1',accent:'US',difficulty:'basic',version:'TEST-1'};
 const flashModel='qwen3.7-flash-2026-07-15',plusModel='qwen3.7-plus-2026-05-26';
 const origin='https://site.example';
+const loginPassword='TEST-ONLY-simple-password';
+async function loginFixture(){
+ const salt='00112233445566778899aabbccddeeff';
+ const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(loginPassword),'PBKDF2',false,['deriveBits']);
+ const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:Uint8Array.from(salt.match(/../g),x=>parseInt(x,16)),iterations:100000,hash:'SHA-256'},key,256);
+ const hash=[...new Uint8Array(bits)].map(x=>x.toString(16).padStart(2,'0')).join('');
+ return fixture({flags:{LESSON_PASSWORD_LOGIN_ENABLED:'true',LESSON_LOGIN_SALT:salt,LESSON_LOGIN_HASH:hash}});
+}
+test('password login issues a scoped expiring session, never returns the owner key and does not use providers or paid storage',async()=>{
+ const t=await loginFixture(),before=await t.storage.list({prefix:'paid:'});
+ const response=await t.send({path:'/api/login',token:'',body:{password:loginPassword,remember:false}});assert.equal(response.status,200);
+ const session=await response.json();assert.match(session.token,/^[A-Za-z0-9_-]{43}$/);assert.notEqual(session.token,t.env.LESSON_ACCESS_TOKEN);assert(session.expiresAt>Date.now());assert(session.expiresAt<=Date.now()+12*3600000);
+ assert.equal(t.calls.length,0);assert.equal(t.quotaCalls,0);assert.deepEqual(await t.storage.list({prefix:'paid:'}),before);assert(!JSON.stringify([...t.storage.rows]).includes(loginPassword));
+ t.restart();const ready=await t.send({token:session.token});assert.equal(ready.status,200);assert.equal((await ready.json()).status,'ready');
+ const logout=await t.send({path:'/api/logout',token:session.token,body:{}});assert.equal(logout.status,200);
+ const calls=t.calls.length;assert.equal((await t.send({token:session.token})).status,403);assert.equal(t.calls.length,calls);
+ assert.equal((await t.send()).status,200,'original owner credential remains compatible');
+});
+test('wrong passwords are persistently rate limited and never reach the dictionary, AI or paid ledger',async()=>{
+ const t=await loginFixture();
+ assert.equal((await t.send({path:'/api/login',from:'https://other.example',token:'',body:{password:loginPassword}})).status,403);
+ for(let i=0;i<5;i++)assert.equal((await t.send({path:'/api/login',token:'',body:{password:'TEST-ONLY-wrong'}})).status,401);
+ t.restart();assert.equal((await t.send({path:'/api/login',token:'',body:{password:loginPassword}})).status,429);
+ assert.equal(t.calls.length,0);assert.equal(t.quotaCalls,0);assert.equal((await t.storage.list({prefix:'paid:'})).size,0);
+});
+test('changing the login verifier invalidates remembered sessions without changing original owner or financial data',async()=>{
+ const t=await loginFixture(),r=await t.send({path:'/api/login',token:'',body:{password:loginPassword,remember:true}});assert.equal(r.status,200);const s=await r.json();assert(s.expiresAt<=Date.now()+7*86400000);
+ t.env.LESSON_LOGIN_HASH='f'.repeat(64);t.restart();assert.equal((await t.send({token:s.token})).status,403);assert.equal(t.calls.length,0);
+});
 test('legacy requests require the same access code before consuming shared lesson dictionary quota',async()=>{
  const t=await fixture(),quota=new DictionaryQuota({storage:new MemoryStorage()}),names=[];let calls=0;
  t.env.QUOTA={getByName:name=>{names.push(name);return quota;}};
@@ -94,7 +123,7 @@ async function fixture({baseline='0',provider,flags={}}={}){
  const state={storage,waitUntil:task=>background.push(task)};let coordinator=new LessonCoordinator(state,env,{fetcher});
  env.LESSONS={getByName:name=>{assert.equal(name,'personal');return {fetch:request=>{doCalls++;return coordinator.fetch(request);}};}};
  const worker=createLessonWorker();
- const request=({token=env.LESSON_ACCESS_TOKEN,from=origin,method='POST',word='ice',wordId='word-id',requestId='request-id',path='/api/lookup',signal}={})=>new Request('https://service.example'+path,{method,signal,headers:{Origin:from,...(token?{Authorization:'Bearer '+token}:{}),'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({word,wordId,requestId})}:{})});
+ const request=({token=env.LESSON_ACCESS_TOKEN,from=origin,method='POST',word='ice',wordId='word-id',requestId='request-id',path='/api/lookup',signal,body,ip='192.0.2.1'}={})=>new Request('https://service.example'+path,{method,signal,headers:{Origin:from,'CF-Connecting-IP':ip,...(token?{Authorization:'Bearer '+token}:{}),'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify(body??{word,wordId,requestId})}:{})});
  return {env,storage,calls,publicKey,request,send:options=>worker.fetch(request(options),env),backgroundDone:()=>Promise.all(background),restart:()=>{coordinator=new LessonCoordinator(state,env,{fetcher});},get quotaCalls(){return quotaCalls;},get doCalls(){return doCalls;}};
 }
 test('cloud admission rejects missing auth, foreign origins, disabled flags and unsafe configuration before the coordinator',async()=>{
