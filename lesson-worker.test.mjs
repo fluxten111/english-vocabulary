@@ -95,6 +95,19 @@ test('cloud runtime fetch keeps its global receiver for dictionary and model req
  assert.equal((await coordinator.fetch(t.request({requestId:'cached'}))).status,200);
  assert.equal(receivers.length,5,'the reviewed lesson is reused without another provider request');
 });
+test('a placeholder draft is retained and corrected before independent AI admission',async()=>{
+ const t=await fixture({flags:{LESSON_PLUS_REVIEW_APPROVED:'true',LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_REVISION_ENABLED:'true'},provider:async input=>{
+  const result=input.auditMode?{verdict:'approved',issues:[],checkedFields:input.fieldPaths}:input.revision?lesson:{...lesson,usage:[{en:'[noun] + is covered with ice',zh:'被冰覆盖'}]};
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+ }});
+ const response=await t.send();assert.equal(response.status,200);assert.equal((await response.json()).status,'ready');
+ const rows=Object.values((await createDurableLessonStore(t.storage).exportBackup()).entries);
+ assert(rows.some(row=>row.value.generated?.lesson?.usage?.[0]?.en.includes('[noun]')),'original draft is retained');
+ assert(rows.some(row=>row.value.decision?.method==='rules'&&row.value.decision.approved===false));
+ const ready=rows.find(row=>row.value.status==='ready');assert.equal(ready.value.content.usage,'a piece of ice');assert.equal(ready.value.reviewEvidence.method,'ai');
+ assert.equal(t.calls.length,4,'dictionary, original draft, correction and final AI review');
+ await t.send();assert.equal(t.calls.length,4,'a valid final result is cached');
+});
 test('cloud generation signs only independently approved material and reuses durable ready content after restart',async()=>{
  const t=await fixture(),response=await t.send(),body=await response.json();assert.equal(response.status,200);assert.equal(body.status,'ready');
  await checkReviewedContent({normalized:'ice'},body.content,[],[t.publicKey]);assert.equal(body.content.serviceProof.record.method,'ai');assert.equal(t.calls.length,5);assert.equal(t.quotaCalls,1);

@@ -1,7 +1,7 @@
 import {SAMPLE_MODEL,RESERVATION_CNY} from './q3b-qwen.mjs';
 import {contentDigest} from '../content.mjs';
 import {reviewDictionary,reviewFields,translationFields,reviewRequestDigest,checkFocusedReview,validBackTranslations} from './semantic-review.mjs';
-export const REVIEW_PROMPT_VERSION='20261203.7';
+export const REVIEW_PROMPT_VERSION='20261204.1';
 export const PLUS_REVIEW_MODEL='qwen3.7-plus-2026-05-26';
 export function reviewModelFor(input,config){
  if(config?.plusReviewApproved!==undefined&&typeof config.plusReviewApproved!=='boolean')throw Error('INVALID_REVIEW_MODE');
@@ -75,6 +75,12 @@ const tasks={
  establish valid usage for that sense. Never reclassify them as a contrast merely by a shared
  grammatical pattern or your intuition. Contrast entries cannot override selected positive evidence.
  When checking a claim, preserve its qualifiers: often/usually does not mean only/always.
+ For EACH usage pair explicitly locate the target word's subject/object or modifier role and compare
+ it with the Chinese grammatical claim. A word after the verb cannot demonstrate a claimed
+ subject-before-verb pattern. Check word order, who acts on whom, and active/passive voice.
+ Also inspect EVERY English phrase and Chinese gloss embedded together inside explanationZh;
+ correct usage rows elsewhere cannot excuse a locally wrong active/passive or participant gloss.
+ Natural concrete phrases still require these checks; fluent wording is not evidence of agreement.
  Check the contextual meaning of all words in each example, not only the target headword; do not
  silently repair a wrong Chinese noun by borrowing its intended meaning from the English.
  Check unmentioned categories in every translated noun (species, relationship, profession,

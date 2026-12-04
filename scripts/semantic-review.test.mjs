@@ -5,6 +5,14 @@ import {runSemanticReview,checkFocusedReview} from './semantic-review.mjs';
 const config={apiKey:'TEST',baseUrl:'https://test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',model:'qwen3.7-flash-2026-07-15'};
 // Synthetic evidence, never a private provider response or user learning record.
 const input={word:'support',candidate:{entryId:'TEST-support',senseId:'TEST-support#1',partOfSpeech:'verb',definition:'to help something succeed',examples:['They support an unpopular cause.']},generated:{lesson:{word:'support',partOfSpeech:'verb',definitionEn:'To help something succeed.',definitionZh:'支持',examples:[{en:'They support an unpopular cause.',zh:'他们支持一个不受欢迎的原因。'}],usage:[{en:'support a plan',zh:'支持计划'}],forms:[],confusion:[],explanationZh:'表示支持某个计划或主张。'}}};
+test('new teaching usage requires concrete English rather than unchecked grammar placeholders',async()=>{
+ for(const en of ['[Subject] + [Verb] ... support ...','[noun] + support','[object] with support']){
+  const draft=structuredClone(input);draft.generated.lesson.usage[0].en=en;const before=structuredClone(draft);
+  const result=await runSemanticReview(draft,()=>assert.fail('a placeholder must be corrected before paid approval'),{singlePlusReview:true});
+  assert.equal(result.approved,false);assert.equal(result.method,'rules');assert.equal(result.revisionAllowed,true);
+  assert.equal(result.issues[0].field,'usage[0].en');assert(result.evidence);assert.deepEqual(draft,before,'original draft is retained');
+ }
+});
 const response=result=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:100,completion_tokens:50}});
 const checkFields=['definitionZh','examples[0].zh','usage[0].zh','explanationZh'];
 const backTranslations=()=>checkFields.map(field=>({field,backTranslationEn:'Literal English meaning of the Chinese text.',literalMeaningEn:'Faithful literal meaning without source context.'}));

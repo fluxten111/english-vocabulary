@@ -53,6 +53,9 @@ export function checkFocusedReview(result,input){
   revisionAllowed:result.verdict==='rejected',needsRecheck:false};
 }
 export async function runSemanticReview(input,request,{singlePlusReview=false}={}){
+ const placeholders=(input.generated?.lesson?.usage||[]).flatMap((row,index)=>typeof row.en==='string'&&/\[[^\]\r\n]{1,80}\]/u.test(row.en)?[{field:`usage[${index}].en`,reasonZh:'新教材搭配仍是占位模板，未形成可直接核对中英文关系的具体表达。',suggestionZh:'保留原稿，改用包含目标词的自然短语或短句；中文准确说明词序、主宾角色及主动被动。'}]:[]).slice(0,4);
+ if(placeholders.length)return {approved:false,method:'rules',verdict:'rejected',issues:placeholders,revisionAllowed:true,
+  evidence:'concrete-usage-v1:'+await contentDigest({word:input.word,lesson:input.generated.lesson,issues:placeholders})};
  const trail=[];
  const get=async(auditMode,priorIssues=[],backTranslations=[])=>{
   const req={...input,auditMode,priorIssues,backTranslations},r=await request(req);
