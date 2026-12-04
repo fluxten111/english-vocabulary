@@ -1,7 +1,7 @@
 import {SAMPLE_MODEL,RESERVATION_CNY} from './q3b-qwen.mjs';
 import {contentDigest} from '../content.mjs';
 import {reviewDictionary,reviewFields,translationFields,reviewRequestDigest,checkFocusedReview,validBackTranslations} from './semantic-review.mjs';
-export const REVIEW_PROMPT_VERSION='20261204.4';
+export const REVIEW_PROMPT_VERSION='20261204.5';
 export const PLUS_REVIEW_MODEL='qwen3.7-plus-2026-05-26';
 export function reviewModelFor(input,config){
  if(config?.plusReviewApproved!==undefined&&typeof config.plusReviewApproved!=='boolean')throw Error('INVALID_REVIEW_MODE');
@@ -24,7 +24,9 @@ better than a detailed wrong one. Check that went is past tense, not a participl
 do not blend homograph senses or reverse borrow/lend directions. Do not invent rare plural forms.
 Review every sentence of explanationZh, not just the headline definition. Check claims about
 alternative verbs, prepositions and articles against ordinary usage; reject statements incorrectly
-excluding a valid construction. Check that every example uses this sense/POS. Do not demand
+excluding a valid construction. Do not require an article before every singular count noun:
+my/this are also valid determiners. Reject an unqualified article requirement; distinguish
+determiners from a/an/the. Check that every example uses this sense/POS. Do not demand
 stylistic rewrites of correct dictionary evidence or reject an ordinary collocation just because
 another is more common. Issues must identify substantive errors or uncertainty, not length/style.
 Never treat your own proposed correction as authoritative evidence; mark uncertain if unsure.
@@ -82,6 +84,8 @@ const tasks={
  supply a missing present-tense restriction just because a neighboring example is in that tense.
  Reject an unqualified rule contradicted by an ordinary valid counterexample; do not invent one
  against a correctly scoped rule. A correct earlier example cannot repair a later false assertion.
+ For article/countability rules, test my + noun and this + noun. These valid determiners disprove
+ a blanket claim that a singular countable noun must have a/an/the. Inspect a/an distinctions too.
  Compare claimed boundaries against EVERY selected dictionary example: do not exclude a category
  already demonstrated there, or invent natural/manufactured/context restrictions on the definition.
  Other-sense idioms/metaphors are not evidence for teaching this selected sense.

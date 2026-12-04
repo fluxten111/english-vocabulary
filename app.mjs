@@ -1,12 +1,12 @@
-import {createInputChecker,inspectInput} from './spelling.mjs?v=20261204-v012-parity';
-import {createFeedbackClient,feedbackRequest} from './sentence-feedback.mjs?v=20261204-v012-parity';
-import {createRecorder} from './recording.mjs?v=20261204-v012-parity';
-import {fresh,parse,scanInput,splitPhraseInput,norm,originalGroupWords,deferUnavailable,createBatch,session,selectContinueSession,getOrCreateReplay,currentId,ready,act,validate,merge,transaction,latestSentenceEvent,addSentenceFeedback,reviseSentence} from './core.mjs?v=20261204-v012-parity';
-import {createPlayback} from './media.mjs?v=20261204-v012-parity';
-import {createPreparer,createDictionaryClient,checkReviewedContent,reviewedUpgrade,canonical,preparationMessage} from './content.mjs?v=20261204-v012-parity';
-import {contentConfig,sentenceFeedbackConfig} from './config.mjs?v=20261204-v012-parity';
-import {reviewedContent,reviewedLessons} from './review-catalog.mjs?v=20261204-v012-parity';
-import {lessonDetailMarkup} from './lesson-detail.mjs?v=20261204-v012-parity';
+import {createInputChecker,inspectInput} from './spelling.mjs?v=20261204-v012-recall';
+import {createFeedbackClient,feedbackRequest} from './sentence-feedback.mjs?v=20261204-v012-recall';
+import {createRecorder} from './recording.mjs?v=20261204-v012-recall';
+import {fresh,parse,scanInput,splitPhraseInput,norm,originalGroupWords,deferUnavailable,createBatch,session,selectContinueSession,getOrCreateReplay,currentId,ready,act,validate,merge,transaction,latestSentenceEvent,addSentenceFeedback,reviseSentence} from './core.mjs?v=20261204-v012-recall';
+import {createPlayback} from './media.mjs?v=20261204-v012-recall';
+import {createPreparer,createDictionaryClient,checkReviewedContent,reviewedUpgrade,canonical,preparationMessage,isRecalledContent} from './content.mjs?v=20261204-v012-recall';
+import {contentConfig,sentenceFeedbackConfig} from './config.mjs?v=20261204-v012-recall';
+import {reviewedContent,reviewedLessons} from './review-catalog.mjs?v=20261204-v012-recall';
+import {lessonDetailMarkup} from './lesson-detail.mjs?v=20261204-v012-recall';
 const $=s=>document.querySelector(s), app=$('#app'), error=$('#error');
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const checkInput=createInputChecker();
@@ -49,7 +49,7 @@ const recorder=createRecorder({current:currentPosition,status:paintRecording,rea
   if(update(d=>act(d,owner.sessionId,'said')))render();
 }});
 function usable(word,phase='teach'){
-  return !!word&&ready(word,phase)&&checkedContent.get(word.id)===canonical(word.content);
+  return !!word&&!isRecalledContent(word.content,contentConfig.recalledReviewIds)&&ready(word,phase)&&checkedContent.get(word.id)===canonical(word.content);
 }
 function applyContentUpgrades(){
   const current=currentPosition()?.wordId;
@@ -91,7 +91,7 @@ const preparer=createPreparer({
   requestWaitMs:contentConfig.localPreview||contentConfig.generationEnabled?60000:15000,
   getBatch:id=>db.batches.find(b=>b.id===id),
   getWords:id=>{const batch=db.batches.find(b=>b.id===id);return batch?batch.wordIds.map(wid=>db.words.find(w=>w.id===wid)):[];},
-  usable,lookup:(word,options)=>word.content&&!usable(word)?Promise.resolve({status:'review_required'}):dictionaryLookup(word,options),
+  usable,lookup:(word,options)=>word.content&&!usable(word)&&!(isRecalledContent(word.content,contentConfig.recalledReviewIds)&&checkedContent.get(word.id)===canonical(word.content))?Promise.resolve({status:'review_required'}):dictionaryLookup(word,options),
   commit:(batchId,requested,result,guard)=>{
     guard();
     const current=db.words.find(w=>w.id===requested.id);
@@ -123,6 +123,7 @@ function preparationState(word,status,batchId){
   const item=status?.items?.[word.id];
   if(status?.status==='preparing'&&preparer.isRunning(batchId)&&['queued','loading'].includes(item?.status))return '准备中';
   if(['failed','timeout'].includes(item?.status))return '失败';
+  if(isRecalledContent(word?.content,contentConfig.recalledReviewIds))return '需更新讲解';
   return item?.status==='not_found'?'待补充（未找到匹配词条）':'待补充';
 }
 function availableGroupIds(s){return originalGroupWords(db,s).filter(id=>!s.studyPlan?.done.includes(id)&&usable(db.words.find(w=>w.id===id),'teach'));}
@@ -131,7 +132,7 @@ function paintWaiting(){
   if(!view||!p||!['sessionId','wordId','phase','restarts','attempt'].every(k=>p[k]===view.owner[k]))return;
   const s=db.sessions.find(x=>x.id===p.sessionId),w=db.words.find(x=>x.id===p.wordId),status=preparer.status(s.batchId)||db.batches.find(b=>b.id===s.batchId)?.preparation;
   const available=availableGroupIds(s),state=preparationState(w,status,s.batchId),readyNow=usable(w,s.phase);
-  view.title.textContent=readyNow?'本词内容已就绪':state==='准备中'?'本词内容准备中':state==='失败'?'本词内容准备失败':'本词内容待补充';
+  view.title.textContent=readyNow?'本词内容已就绪':state==='准备中'?'本词内容准备中':state==='失败'?'本词内容准备失败':state==='需更新讲解'?'本词讲解需要纠正':'本词内容待补充';
   view.message.textContent=`当前位置及原词表已保留。本组另有 ${available.filter(id=>id!==w.id).length} 项内容已就绪。${s.studyPlan?.done.length?`已有 ${s.studyPlan.done.length} 个词完成全部必要步骤，整组仍未完成。`:''}待补项不会被算作完成。`;
   view.choose.textContent=`先学本组已就绪词（${available.length}项）`;view.choose.hidden=!available.length||available.includes(w.id);view.choose.disabled=loadFailed||view.choose.hidden;
 }
@@ -143,12 +144,13 @@ function paintPreparation(latest=null,batchId=null){
     let status=id===batchId&&latest?latest:current||batch.preparation;
     if(!current&&status?.status==='preparing')status={...status,status:'interrupted',code:'INTERRUPTED'};
     const total=batch.wordIds.length,complete=batch.wordIds.filter(wid=>usable(db.words.find(w=>w.id===wid))).length;
+    const recalled=batch.wordIds.some(wid=>isRecalledContent(db.words.find(w=>w.id===wid)?.content,contentConfig.recalledReviewIds));
     const localCount=batch.wordIds.filter(wid=>Object.hasOwn(reviewedLessons,db.words.find(w=>w.id===wid)?.normalized)).length;
     const remoteConfigured=!!contentConfig.apiBase&&contentConfig.automaticQueriesApproved&&contentConfig.contentRetentionApproved;
     const configured=remoteConfigured||localCount>0;
     const busy=status?.status==='preparing'&&preparer.isRunning(id);
     const configurationCode=complete===total||remoteConfigured?null:'UNCONFIGURED';
-    let message=busy?'正在准备已核对的学习内容。':complete===total?'本批内容已就绪，可以开始学习。':configurationCode?preparationMessage(configurationCode):status?.code?preparationMessage(status.code):status?.needsReview?'部分词的可靠录音或教学内容待补充；已就绪的内容和当前位置均已保留。':configured?'词表已保存，点击生成按钮开始准备学习内容。':'这些词的学习内容尚待核对；当前没有准备任务正在运行。';
+    let message=busy?'正在准备已核对的学习内容。':complete===total?'本批内容已就绪，可以开始学习。':configurationCode?preparationMessage(configurationCode):status?.code?preparationMessage(status.code):recalled?preparationMessage('RECALLED_CONTENT'):status?.needsReview?'部分词的可靠录音或教学内容待补充；已就绪的内容和当前位置均已保留。':configured?'词表已保存，点击生成按钮开始准备学习内容。':'这些词的学习内容尚待核对；当前没有准备任务正在运行。';
     const elapsed=busy?Math.min(150,Math.floor((Date.now()-status.startedAt)/1000)):Math.floor((status?.elapsedMs||0)/1000);
     const details=busy?`已用 ${elapsed} 秒 · 本轮最多 150 秒${status.estimateMs!==null?` · 预计查询还需约 ${Math.ceil(status.estimateMs/1000)} 秒`:' · 剩余时间正在估算'}`:status?.status==='timeout'?'本轮已结束；重试只处理未完成部分。':'';
     const baseKey=canonical({status:status?.status,code:status?.code,complete,total,finished:status?.finished,needsReview:status?.needsReview,failed:status?.failed,busy,configured,items:status?.items});

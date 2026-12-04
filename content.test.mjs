@@ -1,6 +1,15 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {createPreparer,createDictionaryClient,validatePreparedResponse,checkReviewedContent,contentDigest,MAX_WAIT_MS} from './content.mjs';
 import {fresh,createBatch,ready} from './core.mjs';
+test('recalled reviewed content cannot be readmitted from a remote or local cache; a new verified review is accepted',async()=>{
+ const t=await reviewed();const config={apiBase:'https://service.example/api',automaticQueriesApproved:true,contentRetentionApproved:true,recalledReviewIds:[t.content.reviewId]};
+ const options={requestId:'request-one'},fetcher=async()=>new Response(JSON.stringify(t.response));
+ await assert.rejects(()=>createDictionaryClient(config,{reviews:[t.record],fetcher})(t.word,options),e=>e.code==='RECALLED_CONTENT');
+ await assert.rejects(()=>createDictionaryClient(config,{reviews:[t.record],lessons:{apple:t.content},fetcher})(t.word,options),e=>e.code==='RECALLED_CONTENT');
+ const updated={...t.content,reviewId:'corrected-review'},record={...t.record,id:updated.reviewId,digest:await contentDigest(updated)};
+ const client=createDictionaryClient(config,{reviews:[record],fetcher:async()=>new Response(JSON.stringify({...t.response,content:updated}))});
+ assert.equal((await client(t.word,options)).content.reviewId,'corrected-review');
+});
 test('HTTP is allowed only for explicitly isolated loopback preview, never arbitrary remote endpoints',()=>{
  const config={apiBase:'http://127.0.0.1:8804/api',automaticQueriesApproved:true,contentRetentionApproved:true};
  assert.throws(()=>createDictionaryClient(config).preflight(),/尚未启用/);

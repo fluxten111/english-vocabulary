@@ -6,6 +6,7 @@ export const contentConfig = Object.freeze({
   "automaticQueriesApproved": true,
   "contentRetentionApproved": true,
   "textOnly": true,
+  "recalledReviewIds": ["v012-7359f51b5c99e82e421af4102e9ffc4e80f4a71754e2d025c9f5dbbe5e837533"],
   "servicePublicKeys": [
     {
       "key_ops": [
