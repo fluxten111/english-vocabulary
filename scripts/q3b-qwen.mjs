@@ -4,7 +4,7 @@ import {inspectLessonQuality} from '../lesson-quality.mjs';
 
 export const SAMPLE_MODEL='qwen3.7-flash-2026-07-15';
 export const PLUS_GENERATION_MODEL='qwen3.7-plus-2026-05-26';
-export const GENERATION_PROMPT_VERSION='20261204.5';
+export const GENERATION_PROMPT_VERSION='20261204.6';
 export const RESERVATION_CNY=0.01;
 export function generationModelFor(config){
  if(config?.plusGenerationApproved!==undefined&&typeof config.plusGenerationApproved!=='boolean')throw Error('INVALID_GENERATION_MODE');
@@ -84,6 +84,11 @@ Anchor the detailed explanation to the actual three examples and two concrete us
 Explain why the target word works in those situations; do not expand into an encyclopedia of other
 meanings. Never redefine the selected sense to exclude one of its supplied dictionary examples.
 Natural versus manufactured origin, setting or purpose does not by itself create a different sense.
+Do not add an origin, formation method or mandatory setting to the definition, cue or explanation
+unless the SELECTED definition explicitly requires it. Something can be created or managed by
+people and still meet an ordinary land/object definition. A typical scene is not a necessary
+property. If the dictionary gives no examples, explain your actual generated sentences and their
+grammar instead of filling the gap with physical-origin or lifestyle claims.
 Do not teach idioms/metaphors belonging to other senses inside this selected-sense explanation.
 Every grammar rule must state its actual scope: tense, construction, countability and register
 where relevant. Do not write universal always/only rules when they hold only in the present tense,
