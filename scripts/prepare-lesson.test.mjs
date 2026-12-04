@@ -1,6 +1,19 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {createLessonStore} from './lesson-store.mjs';import {prepareLesson} from './prepare-lesson.mjs';
+import {reviewDictionary} from './semantic-review.mjs';
 const candidate={entryId:'ice',senseId:'ice#1',headword:'ice',partOfSpeech:'noun',definition:'frozen water',pronunciations:[{accent:'US',ipa:'aɪs',audioId:'ice00001'}]};
+test('generation and review retain later positive examples within the same bounded evidence',async()=>{
+ const d=await mkdtemp(join(tmpdir(),'prepare-later-evidence-'));try{
+  const c={...candidate,examples:['Ice covered the lake.','The ice melted.','Ice formed overnight.','The road has ice.','This is solid ice.','Put ice cubes in the glass.']};
+  const expected=reviewDictionary(c);assert.deepEqual(expected.examples,c.examples);
+  await prepareLesson('ice','frozen water',{candidate:c,store:createLessonStore(join(d,'cache.json')),generate:async input=>{
+   assert.deepEqual(input.dictionaryContext,expected);return {status:'review_required'};
+  }});
+  const bounded=reviewDictionary({...c,examples:['x'.repeat(501),...Array(30).fill('A complete source example.')]});
+  assert(bounded.examples.length<=16);assert(bounded.examples.reduce((n,s)=>n+s.length,0)<=2000);
+  assert(bounded.examples.every(s=>s==='A complete source example.'),'do not truncate a long example into a new claim');
+ }finally{await rm(d,{recursive:true,force:true});}
+});
 test('a POS-only dictionary correction gets a separate draft and both versions survive restart',async()=>{
  const d=await mkdtemp(join(tmpdir(),'prepare-pos-'));try{
   const file=join(d,'cache.json');let calls=0;

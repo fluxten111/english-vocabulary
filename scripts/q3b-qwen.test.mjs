@@ -31,6 +31,15 @@ test('generation preserves mixed optional teaching and raw evidence for independ
  const rawOutput=JSON.stringify(draft),result=await sample.generateSample(input,{config,approved:true,reserve:async()=>{},fetcher:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:rawOutput}}],usage:{prompt_tokens:100,completion_tokens:50}})});
  assert.deepEqual(result.lesson,draft);assert.equal(result.rawOutput,rawOutput);assert.equal(result.status,'review_required');assert.equal(result.checked,false);
 });
+test('later selected dictionary examples reach generation without increasing the total evidence bound',async()=>{
+ const dictionaryContext={entryId:'ice',senseId:'ice#1',partOfSpeech:'noun',definition:'frozen water',examples:Array.from({length:6},(_,i)=>`Source example ${i+1} with ice.`)};
+ const options={config,approved:true,reserve:async()=>{},fetcher:async(url,request)=>{
+  assert.deepEqual(JSON.parse(JSON.parse(request.body).messages[1].content).dictionaryContext.examples,dictionaryContext.examples);
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+ }};
+ assert.equal((await sample.generateSample({...input,dictionaryContext},options)).status,'review_required');
+ for(const examples of [Array(17).fill('Short source example.'),Array(5).fill('x'.repeat(500))])await assert.rejects(()=>sample.generateSample({...input,dictionaryContext:{...dictionaryContext,examples}},{...options,reserve:()=>assert.fail('oversized evidence must not reserve')}),/INVALID_DICTIONARY_CONTEXT/);
+});
 test('Plus generation is explicitly approved, priced and versioned without changing the default Flash path',async()=>{
  const order=[];const result=await sample.generateSample(input,{config:{...config,plusGenerationApproved:true},approved:true,reserve:async amount=>order.push(amount),fetcher:async(url,request)=>{const body=JSON.parse(request.body);assert.equal(body.model,'qwen3.7-plus-2026-05-26');assert.equal(body.enable_thinking,false);order.push('fetch');return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}});}});
  assert.deepEqual(order,[.1,'fetch']);assert.equal(result.model,'qwen3.7-plus-2026-05-26');assert.equal(result.reservationCny,.1);assert.equal(result.usage.costCny,.0006);

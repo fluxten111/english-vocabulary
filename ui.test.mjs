@@ -1,3 +1,4 @@
+import {lessonDetailMarkup} from './lesson-detail.mjs';
 import {createInputChecker,inspectInput} from './spelling.mjs';
 import * as feedback from './sentence-feedback.mjs';
 import {createRecorder} from './recording.mjs';
@@ -14,7 +15,7 @@ import {createPlayback} from './media.mjs';
 import {reviewedLessons as catalogLessons} from './review-catalog.mjs';
 const actualInputCheck=createInputChecker({fetcher:async()=>new Response(fs.readFileSync(new URL('./assets/spelling-en-us.txt',import.meta.url),'utf8'))});
 const settle=async()=>{for(let i=0;i<15;i++)await new Promise(setImmediate)};
-async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=false,capturePendingAudit=false,backfillFirst=false,lookup,mediaDevices,mediaRecorder,auditDelayMs=0,feedbackService=null,inputChecker=null,audioPlay=null,hidden=false,autoFlushPlayback=true}={}){
+async function setup({textOnly=false,phase='sound',lessonForm,secondMissing=false,allMissing=false,capturePendingAudit=false,backfillFirst=false,lookup,mediaDevices,mediaRecorder,auditDelayMs=0,feedbackService=null,inputChecker=null,audioPlay=null,hidden=false,autoFlushPlayback=true}={}){
   const db=core.fresh();core.createBatch(db,`${lessonForm||'worda'},wordb`,'TEST ONLY');const reviews=[];
   const contents=[];
   for(const [i,w]of db.words.entries()){
@@ -47,7 +48,7 @@ async function setup({phase='sound',lessonForm,secondMissing=false,allMissing=fa
     navigator:{mediaDevices:mediaDevices||{getUserMedia:async()=>{throw Error('denied')}}},
     createRecorder:options=>createRecorder({...options,getStream:()=>ctx.navigator.mediaDevices.getUserMedia({audio:true}),createMediaRecorder:stream=>new ctx.MediaRecorder(stream),makeUrl:()=>'blob:test-only',revokeUrl:()=>{},createAudio:url=>{const a={url,pause(){},play:()=>Promise.resolve()};ownAudios.push(a);return a;}}),
     MediaRecorder:mediaRecorder||class{constructor(stream){this.stream=stream;this.state='inactive'}start(){this.state='recording'}stop(){this.state='inactive'}},
-    reviewedContent:reviews,reviewedLessons:backfillFirst?{[db.words[0].normalized]:contents[0]}:{},contentConfig:{apiBase:'https://test.invalid',automaticQueriesApproved:true,contentRetentionApproved:true},
+    lessonDetailMarkup,reviewedContent:reviews,reviewedLessons:backfillFirst?{[db.words[0].normalized]:contents[0]}:{},contentConfig:{textOnly,apiBase:'https://test.invalid',automaticQueriesApproved:true,contentRetentionApproved:true},
     createPlayback:options=>createPlayback({...options,setTimer:(fn,delayMs)=>{mediaTimers.set(++mediaTimer,{fn,delayMs});return mediaTimer},clearTimer:id=>mediaTimers.delete(id),createAudio:url=>{const a={url,paused:false,playCalls:0,play(){this.playCalls++;if(audioPlay)return audioPlay(this,audios.indexOf(this));this.paused=false;this.onplaying?.();return Promise.resolve()},pause(){this.paused=true;this.onpause?.()}};audios.push(a);return a}}),
     createDictionaryClient:()=>async(word,args)=>{
       if(lookup)return lookup(word,args,contents,reviews);
@@ -441,13 +442,13 @@ test('Q2：十三词声音中文正文仅含词义，来源另可查且原数据
  for(const [form,want]of translations){const t=await setup({lessonForm:form});const before=JSON.stringify(t.state().words[0].content);
   const hint=t.element(n=>n.id==='soundHint-chinese');assert.equal(hint.hidden,true);t.button('显示中文含义').onclick();assert.equal(hint.textContent,want);
   t.button('显示英文拼写').onclick();assert.equal(t.element(n=>n.id==='soundHint-spelling').textContent,form);
-  assert(t.element(n=>n.className==='chinese-source-note')?.textContent.includes('词间编写'));
+  assert.equal(t.element(n=>n.className==='chinese-source-note')?.textContent,t.state().words[0].content.chineseSource);
   assert.equal(JSON.stringify(t.state().words[0].content),before);t.button('隐藏中文含义').onclick();assert.equal(hint.hidden,true);
  }
 });
 test('Q2：十三词教学中文仅含词义，折叠来源保留中文出处',async()=>{
  for(const [form,want]of translations){const t=await setup({phase:'teach',lessonForm:form});assert.equal(t.element(n=>n.id==='lessonTranslation').textContent,want);assert.equal(t.element(n=>n.id==='lessonTranslation').hidden,false);
-  const source=lessonMarkup(t).match(/<details class="lesson-sources">([\s\S]*?)<\/details>/)?.[1];assert(source);assert(source.includes('中文：词间编写'));
+  const source=lessonMarkup(t).match(/<details class="lesson-sources">([\s\S]*?)<\/details>/)?.[1];assert(source);assert(source.includes('中文：'+t.state().words[0].content.chineseSource));
   assert.equal(t.button('显示中文'),undefined);
  }
 });
@@ -596,4 +597,10 @@ test('imported quote and angle-bracket IDs stay encoded in every action attribut
  const stored=t.stored();assert.deepEqual(stored.batches.filter(batch=>[first.id,second.id].includes(batch.id)),imported.batches);
  assert(stored.sessions.some(session=>session.id===replayA.id&&session.batchId===first.id&&session.restarts===1));assert(stored.sessions.some(session=>session.id===replayB.id&&session.batchId===first.id));
  assert.deepEqual(requested,[]);
+});
+
+test('text-only learning hides legacy images without stripping their backed-up provenance',async()=>{
+ const t=await setup({phase:'sound',lessonForm:'apple',textOnly:true});
+ assert(!t.nodes.get('#lesson').innerHTML.includes('meaningImage'));
+ assert(t.state().words[0].content.visual);assert.equal(t.state().words[0].content.visual.senseId,t.state().words[0].content.senseId);
 });

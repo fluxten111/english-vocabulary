@@ -76,8 +76,9 @@ async function checkReceipt(row,key){
 }
 // Nanoyuan are integer billionths of CNY. The explicit retained baseline covers
 // the old ledger's entire known/unknown exposure; this adapter never resets it.
-export function createDurablePaidGate(storage,{initialExposureNano,plusGenerationApproved=false}={}){
- if(!Number.isSafeInteger(initialExposureNano)||initialExposureNano<0||initialExposureNano>CEILING_NANO)throw Error('INVALID_BASELINE');
+export function createDurablePaidGate(storage,{initialExposureNano,plusGenerationApproved=false,ceilingNano=CEILING_NANO}={}){
+ if(![CEILING_NANO,2250000000].includes(ceilingNano))throw Error('INVALID_BUDGET');
+ if(!Number.isSafeInteger(initialExposureNano)||initialExposureNano<0||initialExposureNano>ceilingNano)throw Error('INVALID_BASELINE');
  let queue=Promise.resolve();
  async function view(tx){
   let ledger=await tx.get(ledgerKey);const baseline=await tx.get(baselineKey),storedReceipts=await tx.list({prefix:'paid:receipt:'});
@@ -97,8 +98,8 @@ export function createDurablePaidGate(storage,{initialExposureNano,plusGeneratio
    if(row.status==='complete')knownNano+=row.costNano;else{unknownNano+=row.reservationNano;status=row.status==='blocked'||status==='blocked'?'blocked':'running';}
   }
   const exposed=initialExposureNano+knownNano+unknownNano;
-  if(!Number.isSafeInteger(exposed)||exposed>CEILING_NANO)throw Error('INVALID_RECEIPT');
-  return {ledger,initialExposureNano,knownNano,unknownNano,ceilingNano:CEILING_NANO,status,receipts};
+  if(!Number.isSafeInteger(exposed)||exposed>ceilingNano)throw Error('INVALID_RECEIPT');
+  return {ledger,initialExposureNano,knownNano,unknownNano,ceilingNano,status,receipts};
  }
  async function snapshot(){const {ledger,...result}=await storage.transaction(view);void ledger;return structuredClone(result);}
  async function runOne(kind,call,{operationKey,signal,model=FLASH_MODEL}={}){
@@ -118,7 +119,7 @@ export function createDurablePaidGate(storage,{initialExposureNano,plusGeneratio
     const row=await storage.transaction(async tx=>{
      const state=await view(tx);if(state.status!=='idle'||state.receipts.some(row=>row.kind===kind&&row.operationKey===operationKey))throw Error('GENERATION_BLOCKED');
      if(await tx.get(key)!==undefined)throw Error('INVALID_RECEIPT');
-     if(state.initialExposureNano+state.knownNano+state.unknownNano+reservationNano>CEILING_NANO)throw Error('BUDGET_EXHAUSTED');
+     if(state.initialExposureNano+state.knownNano+state.unknownNano+reservationNano>ceilingNano)throw Error('BUDGET_EXHAUSTED');
      const created={schema:2,id:crypto.randomUUID(),kind,operationKey,model,status:'running',reservationNano,costNano:null};
      await tx.put(key,created);await tx.put(ledgerKey,await bindLedger({...state.ledger,receiptKeys:[...state.ledger.receiptKeys,key]}));return created;
     });attempt=row;live();

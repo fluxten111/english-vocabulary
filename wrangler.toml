@@ -1,17 +1,20 @@
 name = "vocabulary-dictionary"
 main = "dictionary-worker.mjs"
 compatibility_date = "2026-10-28"
+compatibility_flags = ["fetch_redirect_error"]
 workers_dev = true
 
 [vars]
 ALLOWED_ORIGIN = "https://fluxten111.github.io"
-MW_AUTOMATIC_QUERIES_APPROVED = "false"
-MW_RETENTION_APPROVED = "false"
-LESSON_GENERATION_ENABLED = "false"
-LESSON_ADMISSION_APPROVED = "false"
+MW_AUTOMATIC_QUERIES_APPROVED = "true"
+MW_RETENTION_APPROVED = "true"
+LESSON_GENERATION_ENABLED = "true"
+LESSON_ADMISSION_APPROVED = "true"
 LESSON_REVISION_ENABLED = "true"
-LESSON_SINGLE_PLUS_REVIEW_ENABLED = "false"
-LESSON_PLUS_GENERATION_APPROVED = "false"
+LESSON_SINGLE_PLUS_REVIEW_ENABLED = "true"
+LESSON_PLUS_GENERATION_APPROVED = "true"
+LESSON_PLUS_REVIEW_APPROVED = "true"
+LESSON_REVIEW_THINKING_ENABLED = "true"
 
 [[durable_objects.bindings]]
 name = "QUOTA"

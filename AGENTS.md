@@ -1,6 +1,31 @@
 # english-vocabulary project rules
 
-## Current approved milestone — 2026-11-30
+## Mandatory collaboration, issue memory and MD handoff
+
+- Current instruction (2026-12-04): the user explicitly resumed the original V0.1.2 correction and authorized completing it, merging and publishing the original website. Continue V012-Q1–Q5 on PR10; verify real generation, detailed lessons, existing legacy upgrades and preview/production parity, then merge/deploy within this scope without another start/merge request. Preserve all review gates, original CNY1.25 exposure and history. GOV-Q1 governance edits alone do not mean the product is fixed; V0.1.3 remains unopened.
+- Before acting, read the project's current reading index, version-independent collaboration protocol, current issue/round ledger and approved product MD. Treat older MDs as history or inherited protections, not a reset of goals, permissions or communication rules. Future MD4/MD5 handoffs retain this protocol, issue IDs, unresolved work, actual review history, data/API protections and budget history.
+- Start each response by briefly explaining the user's request/correction and its effect on the complete active objective. Register user product/manual-test/AI-behavior feedback as Q issues; CI/Codex/independent findings as R issues. Use version/task/PR prefixes to preserve older IDs. Write review iterations as “第1轮/第2轮”, separately from issue numbers and the original manual R1–R8 test numbers. Keep the unique current ledger in the existing project version log, not per-round reports.
+- Each issue records source/evidence, actual and expected behavior, confirmed/risk/suggestion, product version/MD clause, current versus future scope, user authorization, completion criteria, parent/duplicate links, cause/plan, status and verification. Future deferral requires the user's decision; a current promised defect cannot silently move to the next version. Retain all unresolved issues across chats and rounds.
+- Freeze the complete approved objective and its necessary conditions before implementation. Internal steps cannot become separate deliveries without agreement; separately deliverable/acceptable phases need user agreement. A completed child does not complete its parent while any necessary child is failed, blocked, untested or paused. “Focus on old-feature regression” adds checks; it never removes new features, old-data upgrades or preview/production parity.
+- During work say which Q/R is being addressed, what it means, the cause/solution, impact/protections, evidence and remaining work. Continue authorized fixes; ask clearly only for genuinely missing decisions. Do not end with only “a problem was found” or send known-broken output as a completed product. User-requested intermediate previews must be clearly limited, with unresolved IDs.
+- Every PR delivery shows ALL actual rounds, fixed SHA, CI status/link/scope, Codex and independent review status/link/scope, R findings, causes, actual fixes, retest evidence and remaining items. Report the full history, not only the final green check. Keep original review IDs. Explain any test changes and their requirement basis; never remove/weaken assertions, skip checks, strip semantic fields or hand-edit samples to manufacture green results.
+- Provide the actual preview link, prepared isolated data and numbered operation/expected-result/developer-result/untested table in the same delivery. Development owns code diagnosis/repair and basic checks; user experience testing is complementary. Do not make the user create test fixtures or act as the first code debugger.
+- Before merging verify preview and production frontend/backend versions, flags, routes, auth, trust key, storage, content upgrade and cache/financial handoff; only safe credential-presence metadata. Test uncached real generation and existing legacy data upgrade, then related old features. After merge provide the original production URL and the current-version core test table plus regression checks. CI, hashes, merge and deployment are distinct from real production capability.
+- Do not create another PR to reset rounds or turn an existing authorized repair into a new user task. Prefer continuing an open PR; explain when a closed PR requires a corrective carrier, preserve the objective/approval context, and never use the carrier as a completion claim. Pause instructions override execution of earlier merge approvals until resumed.
+- Durable project files are the memory source; do not promise infallible cross-chat/model memory. The existing eighteen-item self-audit G01–G18 retains its original mapping; writing rules only implements governance measures, not proof that product defects or future behavior are solved.
+- Apply the user's latest Token preferences and give advance notice when a stated target is expected to be exceeded; state when weekly usage is not observable. API monetary authorization remains separate. Inventory existing API/secret reuse before asking for setup; do not ask to re-register or replace a working key without evidence.
+
+## Complete version delivery and preview/production parity
+
+- 2026-12-04用户判定本次V0.1.2交付失败、评分5/10；R1—R8旧功能回归通过，仅证明旧功能。必须在同一纠正任务内补齐正式站新词按需生成、基础/详细讲解及旧词同模式升级，沿用文字版不显示旧图片，保护词典/DeepSeek、网址、词表ID/学习位置/首次及真实历史。问题1和3同为新词生成失败，保留原反馈但根因不重复计完成数。
+- 以用户批准的当前小版本完整目标为交付单位。内部步骤可以拆解执行，未经用户同意不得缩减目标，或把文档、CLI、本机样例、前端上线、旧功能保底分别冒充整版完成；持续推进到完整可验收结果。阻塞明确说明实际原因和需用户操作，不能以“尚未启用”排除本版必需功能后报告已完成。
+- PR预览必须提供可操作链接、预备隔离数据、操作/预期/未测项测试表；预置教材不证明按需生成。实际验证至少一个此前未生成的词从输入到审核、自然原音、基础/详细讲解及完整学习；同时验证旧词含已有记录升级，不能只测新建样例。
+- 预览与正式交付核对同一受审代码及功能开关、API路由、后台受审版本、凭据存在性（不输出密钥）、认证、签名公钥、数据库绑定、缓存/费用继承及教材格式/升级。没有用户明确同意，不得把预览启用且本版要求的功能留在正式站关闭。差异会影响功能即阻断交付，不能靠临时样例掩盖。
+- 用户批准合并后，交付原正式网址与合并后测试表。测试必须首先覆盖MD和当前小版本全部核心任务（本次为真实新词生成、详细讲解、新旧教材统一、正式环境实际链路），再回归旧功能；不能用旧功能8项全过、CI绿灯、HTTP200或文件哈希一致替代本版目标验收。公开页面、后台及真实用户入口分别验证；任一必需环节缺失不得报整版完成/成功优化。
+- 不覆盖或清空正式学习记录来升级教材；原材料/费用/失败证据保留，新材料经核对再替换内容且可追溯。旧图片可不再显示，但不删除历史来源或破坏旧备份。仍保留现有PR审批、CI/独立/Codex Review、费用和项目日志规则；不创建额外报告。
+
+
+## Historical approved milestones — current execution state is above
 
 - 2026-12-03最新交付安排：用户要求在未合并PR内提供可操作审核版，暂时使用Plus生成和审核；人工通过并明确说合并后再合并部署，合并后再核对正式站旧功能，模型降费/更换后置。此项扩展先前三词试验到本次功能审核预览，不授权提前合并/部署，不扩大原1.25元测试总额。提前完成受影响旧功能回归、隔离测试数据和真实入口核验，提供聊天测试表；不让用户手工准备词表。预置教材须独立核对，AI修订标实际来源、原稿/费用不覆盖；通用模型误判如实列为未解决，不能冒称全部词准确率通过或把测试数据当全自动能力证明。
 
