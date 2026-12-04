@@ -9,6 +9,11 @@ test('unqualified mandatory article rules confuse articles with determiners and 
  }
  for(const explanationZh of ['单数可数名词通常需要限定词，例如 a/an/the、my 或 this。','单数名词前不一定需要加冠词，也可使用 my。','在本例中，单数名词前需加冠词 a，表示一盏灯。','单数名词前无需加冠词的说法也不适用于所有场景。'])assert.equal(inspectLessonQuality({...lesson,explanationZh}).acceptable,true,explanationZh);
 });
+test('negative or disputed article claims are left to semantic review, while a separate affirmative false clause stays blocked',()=>{
+ for(const explanationZh of ['单数可数名词前不总是需要加冠词，例如 my lantern 和 this lantern 都不用冠词。','单数名词前不是必须加冠词，可以说 my lantern。','“单数名词前必须加冠词”这个说法是错误的。'])assert.equal(inspectLessonQuality({...lesson,explanationZh}).acceptable,true,explanationZh);
+ const mixed=inspectLessonQuality({...lesson,explanationZh:'并非所有名词都需要冠词，但单数名词前必须加冠词。'});
+ assert.equal(mixed.acceptable,false);assert(mixed.issues.some(i=>i.code==='UNSCOPED_ARTICLE_RULE'));
+});
 test('dictionary POS mismatch and derived-only adjective examples or usages are blocked before semantic approval',()=>{
  const c={partOfSpeech:'adjective'},draft={...lesson,word:'reliable',partOfSpeech:'adjective',examples:[{en:'She is reliable.',zh:'她很可靠。'},{en:'This is a reliable car.',zh:'这是辆可靠的车。'},{en:'We need a reliable driver.',zh:'我们需要可靠的司机。'}],usage:[{en:'a reliable worker',zh:'可靠的员工'}]};
  assert.equal(inspectLessonQuality(draft,c).acceptable,true);
