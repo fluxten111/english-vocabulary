@@ -58,7 +58,17 @@ export function createLessonService({inspect,generate,review,revise,store,policy
   }
   const draft=await prepareLesson(word,candidate.definition,{candidate,store,generationVersion,generate:input=>{live();return generate(input,{signal});}});
   live();
-  let generated=draft.value.generated;
+  let qualityRepairs=0;
+  async function repairQuality(material){
+   if(material?.status!=='quality_rejected'||typeof revise!=='function'||qualityRepairs||!Array.isArray(material.quality?.issues))return material;
+   const issues=material.quality.issues.filter(x=>typeof x?.code==='string'&&typeof x.message==='string').slice(0,6).map(x=>({field:'quality.'+x.code.slice(0,100),reasonZh:x.message.slice(0,400),suggestionZh:'修正这项程序质量问题，保留当前目标词、词性和所选词义。每条例句和搭配须包含目标词或真正屈折；改写整句，不换成别的目标词。不要省略其他教学字段。'}));
+   if(!issues.length)return material;qualityRepairs++;
+   const key={...identity,version:'quality-correction-20261204.1-'+await contentDigest({candidate,policyVersion,generationVersion,draft:material.lesson,issues})};
+   const row=await store.getOrCreate(key,async()=>{
+    live();return {repairSource:'program-quality',generated:await revise({word,targetSenseHint:candidate.definition,dictionaryContext:reviewDictionary(candidate),revision:{draft:material.lesson,issues}},{signal})};
+   });live();return row.value.generated;
+  }
+  let generated=await repairQuality(draft.value.generated);
   if(generated.status!=='review_required')return {status:'review_required',reason:'生成内容未通过质量检查，保留词表，未进入学习。'};
   async function decide(material){
    live();
@@ -82,7 +92,7 @@ export function createLessonService({inspect,generate,review,revise,store,policy
    const corrected=await store.getOrCreate(key,async()=>{
     live();const dictionaryContext=reviewDictionary(candidate);
     return {generated:await revise({word,targetSenseHint:candidate.definition,dictionaryContext,revision:{draft:previous.lesson,issues}},{signal})};
-   });live();generated=corrected.value.generated;
+   });live();generated=await repairQuality(corrected.value.generated);
    if(generated?.status!=='review_required')return {status:'review_required',reason:'讲解修正未通过质量检查，原词表与材料已保留。'};
    decision=await decide(generated);live();
   }

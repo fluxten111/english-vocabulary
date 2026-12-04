@@ -108,6 +108,33 @@ test('a placeholder draft is retained and corrected before independent AI admiss
  assert.equal(t.calls.length,4,'dictionary, original draft, correction and final AI review');
  await t.send();assert.equal(t.calls.length,4,'a valid final result is cached');
 });
+test('a mechanically invalid semantic correction gets one retained quality repair before final AI review',async()=>{
+ let generated=0,reviewed=0;
+ const t=await fixture({flags:{LESSON_PLUS_REVIEW_APPROVED:'true',LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_REVISION_ENABLED:'true'},provider:async input=>{
+  let result;
+  if(input.auditMode){reviewed++;result={verdict:reviewed===1?'rejected':'approved',checkedFields:input.fieldPaths,issues:reviewed===1?[{field:'definitionZh',quote:'冰',reasonZh:'测试合成拒绝。',suggestionZh:'核对原定义。'}]:[]};}
+  else{generated++;result=generated===2?{...lesson,partOfSpeech:'adjective'}:generated===3?{...lesson,definitionZh:'冻结的水形成的冰。'}:lesson;}
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+ }});
+ const response=await t.send();assert.equal(response.status,200);assert.equal((await response.json()).status,'ready');
+ assert.equal(generated,3);assert.equal(reviewed,2);
+ const rows=Object.values((await createDurableLessonStore(t.storage).exportBackup()).entries);
+ assert(rows.some(row=>row.value.generated?.status==='quality_rejected'),'invalid correction remains retained');
+ assert(rows.some(row=>row.value.repairSource==='program-quality'));
+ assert.equal(rows.find(row=>row.value.status==='ready').value.reviewEvidence.method,'ai');
+ t.restart();await t.send();assert.equal(generated,3);assert.equal(reviewed,2);
+});
+test('a failed quality repair stays unadmitted and unchanged retries never keep charging',async()=>{
+ let generated=0;
+ const t=await fixture({flags:{LESSON_REVISION_ENABLED:'true'},provider:async input=>{
+  assert.equal(input.auditMode,undefined,'invalid material must not reach AI admission');generated++;
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({...lesson,partOfSpeech:'adjective'})}}],usage:{prompt_tokens:100,completion_tokens:50}});
+ }});
+ assert.equal((await (await t.send()).json()).status,'review_required');assert.equal(generated,2);
+ t.restart();assert.equal((await (await t.send()).json()).status,'review_required');assert.equal(generated,2);
+ const rows=Object.values((await createDurableLessonStore(t.storage).exportBackup()).entries);
+ assert.equal(rows.filter(row=>row.value.status==='ready').length,0);assert.equal(rows.filter(row=>row.value.generated).length,2);
+});
 test('cloud generation signs only independently approved material and reuses durable ready content after restart',async()=>{
  const t=await fixture(),response=await t.send(),body=await response.json();assert.equal(response.status,200);assert.equal(body.status,'ready');
  await checkReviewedContent({normalized:'ice'},body.content,[],[t.publicKey]);assert.equal(body.content.serviceProof.record.method,'ai');assert.equal(t.calls.length,5);assert.equal(t.quotaCalls,1);
