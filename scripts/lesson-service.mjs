@@ -86,7 +86,7 @@ export function createLessonService({inspect,generate,review,revise,store,policy
    });return row.value.decision;
   }
   let decision=await decide(generated);live();
-  if(!decision?.approved&&decision?.revisionAllowed!==false&&typeof revise==='function'&&Array.isArray(decision?.issues)&&decision.issues.length){
+  for(let corrections=0;corrections<2&&!decision?.approved&&decision?.revisionAllowed!==false&&typeof revise==='function'&&Array.isArray(decision?.issues)&&decision.issues.length;corrections++){
    const key={...identity,version:'correction-20261201.1-'+await contentDigest({candidate,policyVersion,draft:generated.lesson,issues:decision.issues})};
    const previous=generated,issues=decision.issues;
    const corrected=await store.getOrCreate(key,async()=>{

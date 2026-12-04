@@ -135,6 +135,29 @@ test('a failed quality repair stays unadmitted and unchanged retries never keep 
  const rows=Object.values((await createDurableLessonStore(t.storage).exportBackup()).entries);
  assert.equal(rows.filter(row=>row.value.status==='ready').length,0);assert.equal(rows.filter(row=>row.value.generated).length,2);
 });
+test('AI can correct a semantic defect exposed by a quality repair without restarting paid work',async()=>{
+ let generated=0,reviewed=0;
+ const t=await fixture({flags:{LESSON_PLUS_REVIEW_APPROVED:'true',LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_REVISION_ENABLED:'true'},provider:async input=>{
+  let result;
+  if(input.auditMode){reviewed++;result={verdict:reviewed<3?'rejected':'approved',checkedFields:input.fieldPaths,issues:reviewed<3?[{field:'definitionZh',quote:input.draft.definitionZh,reasonZh:'合成语义问题，需按原词义修正。',suggestionZh:'修正定义，不更换目标词。'}]:[]};}
+  else{generated++;result=generated===2?{...lesson,partOfSpeech:'adjective'}:{...lesson,definitionZh:generated===3?'冻结的水形成的冰。':generated===4?'固态的水，即冰。':lesson.definitionZh};}
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+ }});
+ assert.equal((await (await t.send()).json()).status,'ready');assert.equal(generated,4);assert.equal(reviewed,3);
+ t.restart();await t.send();assert.equal(generated,4);assert.equal(reviewed,3);
+ const rows=Object.values((await createDurableLessonStore(t.storage).exportBackup()).entries);
+ assert.equal(rows.filter(row=>row.value.generated).length,4);assert.equal(rows.find(row=>row.value.status==='ready').value.reviewEvidence.method,'ai');
+});
+test('repeated semantic rejection has a fixed correction bound and cached retries cannot reroll it',async()=>{
+ let generated=0,reviewed=0;
+ const t=await fixture({flags:{LESSON_PLUS_REVIEW_APPROVED:'true',LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_REVISION_ENABLED:'true'},provider:async input=>{
+  let result;if(input.auditMode){reviewed++;result={verdict:'rejected',checkedFields:input.fieldPaths,issues:[{field:'definitionZh',quote:input.draft.definitionZh,reasonZh:'测试：持续有问题。',suggestionZh:'按原义修正。'}]};}
+  else{generated++;result={...lesson,definitionZh:'冰，合成稿第'+generated+'份。'};}
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+ }});
+ assert.equal((await (await t.send()).json()).status,'review_required');assert.equal(generated,3);assert.equal(reviewed,3);
+ t.restart();assert.equal((await (await t.send()).json()).status,'review_required');assert.equal(generated,3);assert.equal(reviewed,3);
+});
 test('cloud generation signs only independently approved material and reuses durable ready content after restart',async()=>{
  const t=await fixture(),response=await t.send(),body=await response.json();assert.equal(response.status,200);assert.equal(body.status,'ready');
  await checkReviewedContent({normalized:'ice'},body.content,[],[t.publicKey]);assert.equal(body.content.serviceProof.record.method,'ai');assert.equal(t.calls.length,5);assert.equal(t.quotaCalls,1);
