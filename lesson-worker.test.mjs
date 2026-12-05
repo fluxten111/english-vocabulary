@@ -104,7 +104,7 @@ test('only owner environment configuration can extend the cloud budget',async()=
  for(const limit of ['','0','2.25','2250000001',2250000000]){
   const invalid=await fixture({flags:{LESSON_TOTAL_BUDGET_NANO:limit}});assert.equal((await invalid.send()).status,503);assert.equal(invalid.doCalls,0);assert.equal(invalid.calls.length,0);
  }
- const approved=await fixture({baseline:'1200000000',flags:{...flags,LESSON_TOTAL_BUDGET_NANO:'2250000000'},provider:async input=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(input.auditMode?{verdict:'approved',issues:[],checkedFields:input.fieldPaths}:lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}})});
+ const approved=await fixture({baseline:'1200000000',flags:{...flags,LESSON_TOTAL_BUDGET_NANO:'2250000000'},provider:async input=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(evidenced(input,input.auditMode?{verdict:'approved',issues:[],checkedFields:input.fieldPaths}:lesson))}}],usage:{prompt_tokens:100,completion_tokens:50}})});
  assert.equal((await (await approved.send()).json()).status,'ready');
  const snapshot=await createDurablePaidGate(approved.storage,{initialExposureNano:1200000000,ceilingNano:2250000000}).snapshot();
  assert.equal(snapshot.ceilingNano,2250000000);assert.equal(snapshot.initialExposureNano,1200000000);assert.equal(snapshot.receipts.length,2);
@@ -112,6 +112,11 @@ test('only owner environment configuration can extend the cloud budget',async()=
 const lesson={status:'candidate',reasonZh:'',word:'ice',targetSense:'frozen water',partOfSpeech:'noun',cueEn:'Frozen water.',definitionEn:'Water that is frozen.',definitionZh:'冰',examples:[{en:'The ice melted.',zh:'冰化了。'},{en:'Put ice in the glass.',zh:'往杯里放冰。'},{en:'There is ice outside.',zh:'外面有冰。'}],usage:[{en:'a piece of ice',zh:'一块冰'}],forms:[],confusion:[],explanationZh:'通常不可数，可用量词计数。'};
 const dictionary=[{meta:{id:'ice'},hwi:{hw:'ice',prs:[{ipa:'aɪs',sound:{audio:'ice00001'}}]},fl:'noun',def:[{sseq:[[['sense',{sn:'1',dt:[['text','frozen water'],['vis',[{t:'Ice covered the lake.'}]]]}]]]}]}];
 const chinesePaths=['definitionZh','examples[0].zh','examples[1].zh','examples[2].zh','usage[0].zh','explanationZh'];
+// Synthetic provider-protocol evidence; these fixtures do not prove AI accuracy.
+function evidenced(input,result){
+ if(input.auditMode!=='comprehensive')return result;
+ return {...result,checks:input.detailFields.map(field=>({field,backTranslationEn:'Literal synthetic meaning of '+field,comparisonEn:'Synthetic field comparison retained for protocol testing.',judgment:result.issues.some(i=>i.field===field)?result.verdict==='uncertain'?'uncertain':'mismatch':'equivalent'}))};
+}
 const approved=input=>input.auditMode==='blind_translation'?{translations:chinesePaths.map(field=>({field,backTranslationEn:'Literal synthetic meaning of '+field,literalMeaningEn:'Literal synthetic explanation.'}))}:input.auditMode==='translation'?{verdict:'approved',issues:[],checks:chinesePaths.map(field=>({field,backTranslationEn:input.backTranslations.find(row=>row.field===field).backTranslationEn,comparisonEn:'The synthetic meanings agree.',judgment:'equivalent'}))}:{verdict:'approved',issues:[]};
 async function fixture({baseline='0',provider,flags={}}={}){
  const storage=new MemoryStorage(),calls=[],background=[];let quotaCalls=0,doCalls=0;
@@ -132,7 +137,7 @@ test('native response preserves refusal metadata and restart reuses the paid res
  const modelCalls=()=>t.calls.filter(x=>x.url.includes('maas.aliyuncs.com')).length;const before=modelCalls();t.restart();assert.deepEqual((await (await t.send()).json()).failure,first.failure);assert.equal(modelCalls(),before);
 });
 test('actual comprehensive review uncertainty is reported without reclassifying it as an error',async()=>{
- const t=await fixture({flags:{LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_PLUS_REVIEW_APPROVED:'true',LESSON_REVISION_ENABLED:'true'},provider:async input=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(input.auditMode?{verdict:'uncertain',issues:[{field:'definitionZh',quote:'冰',reasonZh:'所选词义的对应关系尚不确定。',suggestionZh:'需要进一步核对。'}],checkedFields:input.fieldPaths}:lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}})});
+ const t=await fixture({flags:{LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_PLUS_REVIEW_APPROVED:'true',LESSON_REVISION_ENABLED:'true'},provider:async input=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(evidenced(input,input.auditMode?{verdict:'uncertain',issues:[{field:'definitionZh',quote:'冰',reasonZh:'所选词义的对应关系尚不确定。',suggestionZh:'需要进一步核对。'}],checkedFields:input.fieldPaths}:lesson))}}],usage:{prompt_tokens:100,completion_tokens:50}})});
  const first=await (await t.send()).json();assert.equal(first.status,'review_required');assert.equal(first.failure.code,'REVIEW_UNCERTAIN');assert.equal(first.failure.stage,'review');assert.equal(first.content,undefined);assert.equal(first.failure.issues[0].field,'definitionZh');
  const calls=t.calls.filter(x=>x.url.includes('maas.aliyuncs.com')).length;t.restart();assert.equal((await (await t.send()).json()).failure.code,'REVIEW_UNCERTAIN');assert.equal(t.calls.filter(x=>x.url.includes('maas.aliyuncs.com')).length,calls);
 });
@@ -148,7 +153,7 @@ test('mixed Chinese explanation requires full independent review and a wrong emb
    generations++;if(input.revision)assert.equal(input.revision.draft.explanationZh,bad);
    result={...lesson,explanationZh:input.revision?good:bad};
   }
-  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(evidenced(input,result))}}],usage:{prompt_tokens:100,completion_tokens:50}});
  }});
  const first=await(await t.send()).json();assert.equal(first.status,'ready');assert.equal(first.content.details.explanationZh,good);assert.equal(generations,2);assert.equal(reviews,2);
  const retained=JSON.stringify([...t.storage.rows.values()]);assert(retained.includes(bad));
@@ -188,7 +193,7 @@ test('cloud runtime fetch keeps its global receiver for dictionary and model req
 test('a placeholder draft is retained and corrected before independent AI admission',async()=>{
  const t=await fixture({flags:{LESSON_PLUS_REVIEW_APPROVED:'true',LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_REVISION_ENABLED:'true'},provider:async input=>{
   const result=input.auditMode?{verdict:'approved',issues:[],checkedFields:input.fieldPaths}:input.revision?lesson:{...lesson,usage:[{en:'[noun] + is covered with ice',zh:'被冰覆盖'}]};
-  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(evidenced(input,result))}}],usage:{prompt_tokens:100,completion_tokens:50}});
  }});
  const response=await t.send();assert.equal(response.status,200);assert.equal((await response.json()).status,'ready');
  const rows=Object.values((await createDurableLessonStore(t.storage).exportBackup()).entries);
@@ -204,7 +209,7 @@ test('a mechanically invalid semantic correction gets one retained quality repai
   let result;
   if(input.auditMode){reviewed++;result={verdict:reviewed===1?'rejected':'approved',checkedFields:input.fieldPaths,issues:reviewed===1?[{field:'definitionZh',quote:'冰',reasonZh:'测试合成拒绝。',suggestionZh:'核对原定义。'}]:[]};}
   else{generated++;result=generated===2?{...lesson,partOfSpeech:'adjective'}:generated===3?{...lesson,definitionZh:'冻结的水形成的冰。'}:lesson;}
-  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(evidenced(input,result))}}],usage:{prompt_tokens:100,completion_tokens:50}});
  }});
  const response=await t.send();assert.equal(response.status,200);assert.equal((await response.json()).status,'ready');
  assert.equal(generated,3);assert.equal(reviewed,2);
@@ -231,7 +236,7 @@ test('AI can correct a semantic defect exposed by a quality repair without resta
   let result;
   if(input.auditMode){reviewed++;result={verdict:reviewed<3?'rejected':'approved',checkedFields:input.fieldPaths,issues:reviewed<3?[{field:'definitionZh',quote:input.draft.definitionZh,reasonZh:'合成语义问题，需按原词义修正。',suggestionZh:'修正定义，不更换目标词。'}]:[]};}
   else{generated++;result=generated===2?{...lesson,partOfSpeech:'adjective'}:{...lesson,definitionZh:generated===3?'冻结的水形成的冰。':generated===4?'固态的水，即冰。':lesson.definitionZh};}
-  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(evidenced(input,result))}}],usage:{prompt_tokens:100,completion_tokens:50}});
  }});
  assert.equal((await (await t.send()).json()).status,'ready');assert.equal(generated,4);assert.equal(reviewed,3);
  t.restart();await t.send();assert.equal(generated,4);assert.equal(reviewed,3);
@@ -243,7 +248,7 @@ test('repeated semantic rejection has a fixed correction bound and cached retrie
  const t=await fixture({flags:{LESSON_PLUS_REVIEW_APPROVED:'true',LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_REVISION_ENABLED:'true'},provider:async input=>{
   let result;if(input.auditMode){reviewed++;result={verdict:'rejected',checkedFields:input.fieldPaths,issues:[{field:'definitionZh',quote:input.draft.definitionZh,reasonZh:'测试：持续有问题。',suggestionZh:'按原义修正。'}]};}
   else{generated++;result={...lesson,definitionZh:'冰，合成稿第'+generated+'份。'};}
-  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(evidenced(input,result))}}],usage:{prompt_tokens:100,completion_tokens:50}});
  }});
  assert.equal((await (await t.send()).json()).status,'review_required');assert.equal(generated,3);assert.equal(reviewed,3);
  t.restart();assert.equal((await (await t.send()).json()).status,'review_required');assert.equal(generated,3);assert.equal(reviewed,3);
@@ -273,7 +278,7 @@ test('single Plus cloud trial requires Plus permission, signs the full review an
  const checkedFields=['word','targetSense','partOfSpeech','cueEn','definitionEn','definitionZh','explanationZh','examples[0].en','examples[0].zh','examples[1].en','examples[1].zh','examples[2].en','examples[2].zh','usage[0].en','usage[0].zh'];
  const t=await fixture({flags:{LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true'},provider:async input=>{
   if(input.auditMode){assert.equal(input.auditMode,'comprehensive');assert.deepEqual(input.fieldPaths,checkedFields);}
-  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(input.auditMode?{verdict:'approved',issues:[],checkedFields}:lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(evidenced(input,input.auditMode?{verdict:'approved',issues:[],checkedFields}:lesson))}}],usage:{prompt_tokens:100,completion_tokens:50}});
  }});
  assert.equal((await t.send()).status,503);assert.equal(t.calls.length,0);
  t.env.LESSON_PLUS_REVIEW_APPROVED='true';const body=await (await t.send()).json();assert.equal(body.status,'ready');
@@ -284,7 +289,7 @@ test('single Plus cloud trial requires Plus permission, signs the full review an
 });
 test('explicit cloud Plus authoring generates a fresh model-bound draft instead of reusing the Flash material',async()=>{
  const checkedFields=['word','targetSense','partOfSpeech','cueEn','definitionEn','definitionZh','explanationZh','examples[0].en','examples[0].zh','examples[1].en','examples[1].zh','examples[2].en','examples[2].zh','usage[0].en','usage[0].zh'];
- const t=await fixture({flags:{LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_PLUS_REVIEW_APPROVED:'true'},provider:async input=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(input.auditMode?{verdict:'approved',issues:[],checkedFields}:lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}})});
+ const t=await fixture({flags:{LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_PLUS_REVIEW_APPROVED:'true'},provider:async input=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(evidenced(input,input.auditMode?{verdict:'approved',issues:[],checkedFields}:lesson))}}],usage:{prompt_tokens:100,completion_tokens:50}})});
  const before=await (await t.send()).json();assert.equal(before.status,'ready');assert.equal(t.calls.length,3);
  t.env.LESSON_PLUS_GENERATION_APPROVED='true';t.restart();const after=await (await t.send()).json();assert.equal(after.status,'ready');assert.equal(t.calls.length,6);
  assert.deepEqual(t.calls.filter(call=>call.options.body).map(call=>JSON.parse(call.options.body).model),[flashModel,plusModel,plusModel,plusModel]);

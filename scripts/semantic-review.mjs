@@ -30,7 +30,7 @@ export function checkFocusedReview(result,input){
  const comprehensive=input.auditMode==='comprehensive';
  const validText=x=>typeof x==='string'&&x.trim()&&x.length<=2000;
  const uncertain=()=>({approved:false,verdict:'uncertain',issues:[protocolIssue],revisionAllowed:false,needsRecheck:input.auditMode==='meaning'||input.auditMode==='translation'});
- if(!result||Object.keys(result).length!==(translation||comprehensive?3:2)||!['approved','rejected','uncertain'].includes(result.verdict)||!Array.isArray(result.issues)||result.issues.length>(comprehensive?4:6)||
+ if(!result||Object.keys(result).length!==(comprehensive?4:translation?3:2)||!['approved','rejected','uncertain'].includes(result.verdict)||!Array.isArray(result.issues)||result.issues.length>(comprehensive?4:6)||
    (result.verdict==='approved')!==(result.issues.length===0))return uncertain();
  const fields=reviewFields(input.generated.lesson);
  if(comprehensive&&(!Array.isArray(result.checkedFields)||result.checkedFields.length!==Object.keys(fields).length||
@@ -39,6 +39,15 @@ export function checkFocusedReview(result,input){
    Object.hasOwn(fields,i.field)&&fields[i.field].includes(i.quote)&&
    (!translation||i.field.endsWith('Zh')||i.field.endsWith('.zh'))&&
    (!comprehensive||['quote','reasonZh','suggestionZh'].every(key=>i[key].length<=100))))return uncertain();
+ if(comprehensive){
+  const expected=['definitionZh','explanationZh'].filter(key=>Object.hasOwn(fields,key)),rows=result.checks;
+  if(!expected.length||!Array.isArray(rows)||rows.length!==expected.length||new Set(rows.map(c=>c?.field)).size!==expected.length||
+    !rows.every(c=>c&&Object.keys(c).length===4&&expected.includes(c.field)&&['equivalent','mismatch','uncertain'].includes(c.judgment)&&
+      ['backTranslationEn','comparisonEn'].every(key=>validText(c[key])&&c[key].length<=900&&/[A-Za-z]/.test(c[key]))))return uncertain();
+  if(rows.some(c=>(c.judgment!=='equivalent')!==result.issues.some(i=>i.field===c.field))||
+    rows.some(c=>c.judgment==='uncertain')&&result.verdict!=='uncertain'||
+    rows.some(c=>c.judgment==='mismatch')&&result.verdict==='approved')return uncertain();
+ }
  if(translation){
   const expected=translationFields(input.generated.lesson),rows=result.checks;
   if(!expected.length||!Array.isArray(rows)||rows.length!==expected.length||new Set(rows.map(c=>c?.field)).size!==expected.length||

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {reviewGeneratedSample} from './qwen-review.mjs';
-import {runSemanticReview,checkFocusedReview} from './semantic-review.mjs';
+import {runSemanticReview,checkFocusedReview,reviewFields} from './semantic-review.mjs';
 const config={apiKey:'TEST',baseUrl:'https://test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',model:'qwen3.7-flash-2026-07-15'};
 // Synthetic evidence, never a private provider response or user learning record.
 const input={word:'support',candidate:{entryId:'TEST-support',senseId:'TEST-support#1',partOfSpeech:'verb',definition:'to help something succeed',examples:['They support an unpopular cause.']},generated:{lesson:{word:'support',partOfSpeech:'verb',definitionEn:'To help something succeed.',definitionZh:'支持',examples:[{en:'They support an unpopular cause.',zh:'他们支持一个不受欢迎的原因。'}],usage:[{en:'support a plan',zh:'支持计划'}],forms:[],confusion:[],explanationZh:'表示支持某个计划或主张。'}}};
@@ -18,6 +18,24 @@ const checkFields=['definitionZh','examples[0].zh','usage[0].zh','explanationZh'
 const backTranslations=()=>checkFields.map(field=>({field,backTranslationEn:'Literal English meaning of the Chinese text.',literalMeaningEn:'Faithful literal meaning without source context.'}));
 const requestFor=auditMode=>({...input,auditMode,...(auditMode==='translation'?{backTranslations:backTranslations()}:{})});
 const checks=()=>checkFields.map(field=>({field,backTranslationEn:'Literal English meaning of the Chinese text.',comparisonEn:'The complete meaning is consistent with the supplied evidence.',judgment:'equivalent'}));
+const detailChecks=(issues=[],verdict='approved')=>['definitionZh','explanationZh'].map(field=>({field,backTranslationEn:'Literal synthetic meaning of '+field,comparisonEn:'Synthetic comparison against the complete source.',judgment:issues.some(i=>i.field===field)?verdict==='uncertain'?'uncertain':'mismatch':'equivalent'}));
+test('comprehensive approval requires explicit definition and explanation comparisons, not just field ticks',()=>{
+ const request={...input,auditMode:'comprehensive'},checkedFields=Object.keys({word:0,partOfSpeech:0,definitionEn:0,definitionZh:0,explanationZh:0,'examples[0].en':0,'examples[0].zh':0,'usage[0].en':0,'usage[0].zh':0});
+ const result=checkFocusedReview({verdict:'approved',issues:[],checkedFields},request);
+ assert.equal(result.approved,false);assert.equal(result.revisionAllowed,false);
+});
+test('comprehensive detail evidence must be complete, bounded and consistent with issues and verdict',()=>{
+ const request={...input,auditMode:'comprehensive'},base={verdict:'approved',issues:[],checkedFields:Object.keys(reviewFields(input.generated.lesson)),checks:detailChecks()};
+ assert.equal(checkFocusedReview(base,request).approved,true);
+ for(const rows of [[],base.checks.slice(1),[base.checks[0],base.checks[0]],base.checks.map((r,i)=>i?r:{...r,field:'unknown'}),...['backTranslationEn','comparisonEn'].flatMap(key=>['仅中文','x'.repeat(901)].map(value=>base.checks.map((r,i)=>i?r:{...r,[key]:value}))),base.checks.map((r,i)=>i?r:{...r,judgment:'mismatch'}),base.checks.map((r,i)=>i?r:{...r,judgment:'uncertain'})]){
+  const result=checkFocusedReview({...base,checks:rows},request);assert.equal(result.approved,false);assert.equal(result.revisionAllowed,false);
+ }
+ const issue={field:'explanationZh',quote:input.generated.lesson.explanationZh,reasonZh:'合成角色不一致。',suggestionZh:'按原文核对角色。'},rejection={...base,verdict:'rejected',issues:[issue],checks:detailChecks([issue],'rejected')};
+ assert.equal(checkFocusedReview(rejection,request).revisionAllowed,true);
+ assert.equal(checkFocusedReview({...rejection,checks:base.checks},request).revisionAllowed,false);
+ const uncertain={...rejection,verdict:'uncertain',checks:detailChecks([issue],'uncertain')};assert.equal(checkFocusedReview(uncertain,request).revisionAllowed,false);
+ assert.equal(checkFocusedReview({...uncertain,verdict:'rejected'},request).revisionAllowed,false);
+});
 const comparisonFixture=(result,mode)=>mode==='blind_translation'?{translations:backTranslations()}:mode!=='translation'?result:{...result,checks:checks().map(c=>({...c,judgment:result.issues.some(i=>i.field===c.field)?result.verdict==='uncertain'?'uncertain':'mismatch':'equivalent'}))};
 test('blind Chinese translation sends no English source or dictionary and is bound to every Chinese field',async()=>{
  const result=await reviewGeneratedSample({...input,auditMode:'blind_translation'},{config,approved:true,reserve:async()=>{},fetcher:async(url,options)=>{
@@ -129,9 +147,10 @@ test('single Plus review covers all fields in one bounded request and retains su
   let calls=0;
   const result=await runSemanticReview(input,request=>reviewGeneratedSample(request,{config:{...config,plusReviewApproved:true,singlePlusReview:true},approved:true,reserve:async amount=>assert.equal(amount,.1),fetcher:async(url,options)=>{
    calls++;const body=JSON.parse(options.body),data=JSON.parse(body.messages[1].content);
-   assert.equal(body.model,'qwen3.7-plus-2026-05-26');assert.equal(body.max_tokens,1000);assert.equal(body.enable_thinking,false);
+   assert.equal(body.model,'qwen3.7-plus-2026-05-26');assert.equal(body.max_tokens,2000);assert.equal(body.enable_thinking,false);
    assert.equal(data.auditMode,'comprehensive');assert.deepEqual(data.fieldPaths,checkedFields);assert.equal(data.backTranslations,undefined);
-   return response({verdict,checkedFields,issues:verdict==='approved'?[]:[{field:'examples[0].zh',quote:'不受欢迎的原因',reasonZh:'英文表示主张，译文变成事件原因。',suggestionZh:'按语境改为主张。'}]});
+   assert.deepEqual(data.detailFields,['definitionZh','explanationZh']);
+   return response({verdict,checkedFields,checks:detailChecks(),issues:verdict==='approved'?[]:[{field:'examples[0].zh',quote:'不受欢迎的原因',reasonZh:'英文表示主张，译文变成事件原因。',suggestionZh:'按语境改为主张。'}]});
   }}),{singlePlusReview:true});
   assert.equal(calls,1);assert.equal(result.approved,verdict==='approved');assert.equal(result.revisionAllowed,verdict==='rejected');assert.equal(result.auditTrail.length,1);assert.equal(result.auditTrail[0].auditMode,'comprehensive');
   if(verdict==='rejected')assert.equal(result.issues[0].field,'examples[0].zh');
@@ -146,10 +165,10 @@ test('single review cannot pass or rewrite with missing coverage, invented quote
   {verdict:'approved',checkedFields,issues:[{field:'definitionZh',quote:'支持',reasonZh:'测试',suggestionZh:'测试'}]},
   {verdict:'rejected',checkedFields,issues:[{field:'examples[0].zh',quote:'不存在的文字',reasonZh:'测试',suggestionZh:'测试'}]}
  ]){
-  const result=await runSemanticReview(input,request=>reviewGeneratedSample(request,{config:{...config,plusReviewApproved:true,singlePlusReview:true},approved:true,reserve:async()=>{},fetcher:async()=>response(raw)}),{singlePlusReview:true});
+  const result=await runSemanticReview(input,request=>reviewGeneratedSample(request,{config:{...config,plusReviewApproved:true,singlePlusReview:true},approved:true,reserve:async()=>{},fetcher:async()=>response({...raw,checks:detailChecks(raw.issues,raw.verdict)})}),{singlePlusReview:true});
   assert.equal(result.approved,false);assert.equal(result.revisionAllowed,false);assert.equal(result.verdict,'uncertain');assert.equal(result.auditTrail.length,1);
  }
- const approved=await reviewGeneratedSample({...input,auditMode:'comprehensive'},{config:{...config,plusReviewApproved:true,singlePlusReview:true},approved:true,reserve:async()=>{},fetcher:async()=>response({verdict:'approved',checkedFields,issues:[]})});
+ const approved=await reviewGeneratedSample({...input,auditMode:'comprehensive'},{config:{...config,plusReviewApproved:true,singlePlusReview:true},approved:true,reserve:async()=>{},fetcher:async()=>response({verdict:'approved',checkedFields,checks:detailChecks(),issues:[]})});
  const changed={...input,generated:{lesson:{...input.generated.lesson,definitionZh:'不同的词义'}}};
  assert.equal((await runSemanticReview(changed,async()=>approved,{singlePlusReview:true})).approved,false);
  const newEvidence={...input,candidate:{...input.candidate,contrastSenses:[{senseId:'support#2',definition:'to hold something up',examples:[]}]}};
@@ -159,18 +178,18 @@ test('single-review issue limits prevent an oversized provider decision from aut
  const checkedFields=['word','partOfSpeech','definitionEn','definitionZh','explanationZh','examples[0].en','examples[0].zh','usage[0].en','usage[0].zh'];
  const issue={field:'definitionZh',quote:'支持',reasonZh:'有实质错误',suggestionZh:'按原文修改'};
  for(const key of ['reasonZh','suggestionZh'])for(const length of [101,1001]){
-  const result=checkFocusedReview({verdict:'rejected',checkedFields,issues:[{...issue,[key]:'x'.repeat(length)}]},{...input,auditMode:'comprehensive'});
+  const result=checkFocusedReview({verdict:'rejected',checkedFields,checks:detailChecks([issue],'rejected'),issues:[{...issue,[key]:'x'.repeat(length)}]},{...input,auditMode:'comprehensive'});
   assert.equal(result.revisionAllowed,false);assert.equal(result.verdict,'uncertain');
  }
- assert.equal(checkFocusedReview({verdict:'rejected',checkedFields,issues:[{...issue,reasonZh:'x'.repeat(100)}]},{...input,auditMode:'comprehensive'}).revisionAllowed,true);
+ assert.equal(checkFocusedReview({verdict:'rejected',checkedFields,checks:detailChecks([issue],'rejected'),issues:[{...issue,reasonZh:'x'.repeat(100)}]},{...input,auditMode:'comprehensive'}).revisionAllowed,true);
  const quote='x'.repeat(101),longInput={...input,auditMode:'comprehensive',generated:{lesson:{...input.generated.lesson,definitionZh:quote}}};
- assert.equal(checkFocusedReview({verdict:'rejected',checkedFields,issues:[{...issue,quote}]},longInput).revisionAllowed,false);
+ assert.equal(checkFocusedReview({verdict:'rejected',checkedFields,checks:detailChecks([issue],'rejected'),issues:[{...issue,quote}]},longInput).revisionAllowed,false);
 });
 test('explicit short thinking for a comprehensive Plus review accounts for reasoning inside the completion cap',async()=>{
  const checkedFields=['word','partOfSpeech','definitionEn','definitionZh','explanationZh','examples[0].en','examples[0].zh','usage[0].en','usage[0].zh'];
  const result=await reviewGeneratedSample({...input,auditMode:'comprehensive'},{config:{...config,plusReviewApproved:true,singlePlusReview:true,reviewThinking:true},approved:true,reserve:async amount=>assert.equal(amount,.1),fetcher:async(url,options)=>{
-  const body=JSON.parse(options.body);assert.equal(body.enable_thinking,true);assert.equal(body.thinking_budget,1024);assert.equal(body.max_completion_tokens,2024);assert.equal(body.max_tokens,undefined);
-  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({verdict:'approved',issues:[],checkedFields})}}],usage:{prompt_tokens:100,completion_tokens:1400}});
+  const body=JSON.parse(options.body);assert.equal(body.enable_thinking,true);assert.equal(body.thinking_budget,1024);assert.equal(body.max_completion_tokens,3024);assert.equal(body.max_tokens,undefined);
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({verdict:'approved',issues:[],checkedFields,checks:detailChecks()})}}],usage:{prompt_tokens:100,completion_tokens:1400}});
  }});
  assert.equal(result.approved,true);assert.equal(result.requestedThinking,true);assert.equal(result.requestedThinkingBudget,1024);assert.equal(result.usage.costCny,.0114);
 });
