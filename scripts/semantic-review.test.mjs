@@ -36,6 +36,13 @@ test('comprehensive detail evidence must be complete, bounded and consistent wit
  const uncertain={...rejection,verdict:'uncertain',checks:detailChecks([issue],'uncertain')};assert.equal(checkFocusedReview(uncertain,request).revisionAllowed,false);
  assert.equal(checkFocusedReview({...uncertain,verdict:'rejected'},request).revisionAllowed,false);
 });
+test('Chinese evidence with embedded target words or field names cannot masquerade as English detail comparisons',()=>{
+ const request={...input,auditMode:'comprehensive'},base={verdict:'approved',issues:[],checkedFields:Object.keys(reviewFields(input.generated.lesson)),checks:detailChecks()};
+ for(const key of ['backTranslationEn','comparisonEn'])for(const text of ['meadow：天然形成的草地','graze 表示放牧。','已核对 definitionZh，与原文一致。']){
+  const result=checkFocusedReview({...base,checks:base.checks.map(row=>({...row,[key]:text}))},request);assert.equal(result.approved,false);assert.equal(result.revisionAllowed,false);
+ }
+ assert.equal(checkFocusedReview(base,request).approved,true);
+});
 const comparisonFixture=(result,mode)=>mode==='blind_translation'?{translations:backTranslations()}:mode!=='translation'?result:{...result,checks:checks().map(c=>({...c,judgment:result.issues.some(i=>i.field===c.field)?result.verdict==='uncertain'?'uncertain':'mismatch':'equivalent'}))};
 test('blind Chinese translation sends no English source or dictionary and is bound to every Chinese field',async()=>{
  const result=await reviewGeneratedSample({...input,auditMode:'blind_translation'},{config,approved:true,reserve:async()=>{},fetcher:async(url,options)=>{

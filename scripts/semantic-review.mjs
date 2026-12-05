@@ -43,7 +43,7 @@ export function checkFocusedReview(result,input){
   const expected=['definitionZh','explanationZh'].filter(key=>Object.hasOwn(fields,key)),rows=result.checks;
   if(!expected.length||!Array.isArray(rows)||rows.length!==expected.length||new Set(rows.map(c=>c?.field)).size!==expected.length||
     !rows.every(c=>c&&Object.keys(c).length===4&&expected.includes(c.field)&&['equivalent','mismatch','uncertain'].includes(c.judgment)&&
-      ['backTranslationEn','comparisonEn'].every(key=>validText(c[key])&&c[key].length<=900&&/[A-Za-z]/.test(c[key]))))return uncertain();
+      ['backTranslationEn','comparisonEn'].every(key=>validText(c[key])&&c[key].length<=900&&/[A-Za-z]/.test(c[key])&&!/\p{Script=Han}/u.test(c[key]))))return uncertain();
   if(rows.some(c=>(c.judgment!=='equivalent')!==result.issues.some(i=>i.field===c.field))||
     rows.some(c=>c.judgment==='uncertain')&&result.verdict!=='uncertain'||
     rows.some(c=>c.judgment==='mismatch')&&result.verdict==='approved')return uncertain();

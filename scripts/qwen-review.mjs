@@ -1,7 +1,7 @@
 import {SAMPLE_MODEL,RESERVATION_CNY} from './q3b-qwen.mjs';
 import {contentDigest} from '../content.mjs';
 import {reviewDictionary,reviewFields,translationFields,reviewRequestDigest,checkFocusedReview,validBackTranslations} from './semantic-review.mjs';
-export const REVIEW_PROMPT_VERSION='20261205.9';
+export const REVIEW_PROMPT_VERSION='20261205.10';
 export const PLUS_REVIEW_MODEL='qwen3.7-plus-2026-05-26';
 export function reviewModelFor(input,config){
  if(config?.plusReviewApproved!==undefined&&typeof config.plusReviewApproved!=='boolean')throw Error('INVALID_REVIEW_MODE');
@@ -123,7 +123,9 @@ const tasks={
  rejected/uncertain has at least one.
  checks must contain exactly one row for EACH supplied detailFields entry, with exactly field,
  backTranslationEn, comparisonEn, judgment (equivalent, mismatch or uncertain). Each English
- evidence string is at most900 characters. Back-translate the ACTUAL Chinese literally; do not
+ evidence string is at most900 characters and must be English prose with NO Chinese characters,
+ including quoted Chinese text; translate that text instead. Chinese quotations belong only in
+ issues.quote, not in these English evidence strings. Back-translate the ACTUAL Chinese literally; do not
  repair its meaning using the English you expected. For explanationZh include EVERY embedded
  English phrase and adjacent Chinese gloss in the comparison: identify who acts, who is acted on,
  and the verb's actual transitivity. Independently compare any contrast or necessary-property
