@@ -1,6 +1,6 @@
 import {norm} from './core.mjs';
 // Deliberately conservative mechanical checks, never a claim of semantic accuracy.
-export function inspectLessonQuality(lesson,dictionaryContext,{chineseExplanationOnly=false}={}){
+export function inspectLessonQuality(lesson,dictionaryContext){
   const issues=[],add=(code,message)=>issues.push({code,message});
   if(!lesson||typeof lesson!=='object')return {acceptable:false,semanticReviewed:false,issues:[{code:'INVALID_LESSON',message:'内容结构不完整。'}]};
   const text=JSON.stringify(lesson);
@@ -13,9 +13,8 @@ export function inspectLessonQuality(lesson,dictionaryContext,{chineseExplanatio
   if(/[əɪʊɔæɑɒʌɜɚɝʃʒθðŋˈˌːˑ]/u.test(text)||latinPhonetics.test(text)||standalonePhonetics.test(transcriptionText))add('GENERATED_PHONETICS','发音和音标必须取自词典，不能由AI编写。');
   const chinese=[lesson.definitionZh,lesson.explanationZh,...(lesson.examples||[]).map(x=>x.zh),...(lesson.usage||[]).map(x=>x.zh),...(lesson.forms||[]).map(x=>x.noteZh),...(lesson.confusion||[]).map(x=>x.differenceZh)];
   if(chinese.some(x=>typeof x!=='string'||!/[\u3400-\u9fff]/u.test(x)))add('CHINESE_REQUIRED','中文讲解或译文缺失。');
-  // A generation-format constraint, never a verdict on what a sentence means.
-  // Keep bilingual examples/usage in their paired fields, and retain legacy text.
-  if(chineseExplanationOnly&&typeof lesson.explanationZh==='string'&&/\p{Script=Latin}/u.test(lesson.explanationZh))add('EXPLANATION_LANGUAGE','详细说明请使用中文；英文短语及对译写在例句或搭配的中英字段中，不在说明里另造混合片段。保留全部教学字段及原稿。');
+  // Chinese teaching can quote English words and constructions. The complete
+  // unmodified prose, including every embedded gloss, needs semantic review.
   // Grammar claims require independent semantic review, never a regex verdict.
   const examples=(lesson.examples||[]).map(x=>typeof x.en==='string'?norm(x.en):'');
   if(dictionaryContext?.partOfSpeech&&norm(lesson.partOfSpeech||'')!==norm(dictionaryContext.partOfSpeech))add('DICTIONARY_POS_MISMATCH','讲解词性与本次词典词义不一致。');

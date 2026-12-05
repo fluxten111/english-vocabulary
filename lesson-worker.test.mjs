@@ -127,14 +127,32 @@ async function fixture({baseline='0',provider,flags={}}={}){
  return {env,storage,calls,publicKey,request,send:options=>worker.fetch(request(options),env),backgroundDone:()=>Promise.all(background),restart:()=>{coordinator=new LessonCoordinator(state,env,{fetcher});},get quotaCalls(){return quotaCalls;},get doCalls(){return doCalls;}};
 }
 test('native response preserves refusal metadata and restart reuses the paid result',async()=>{
- const t=await fixture({provider:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({...lesson,explanationZh:'ice 表示冰。'})}}],usage:{prompt_tokens:100,completion_tokens:50}})});
- const first=await (await t.send()).json();assert.equal(first.status,'review_required');assert.equal(first.failure.stage,'quality');assert.equal(first.failure.code,'PROGRAM_QUALITY_REJECTED');assert.deepEqual(first.failure.checks,['EXPLANATION_LANGUAGE']);assert(!JSON.stringify(first).includes('TEST-QWEN-KEY'));assert.equal(first.content,undefined);
+ const t=await fixture({provider:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({...lesson,explanationZh:'Frozen water is the selected meaning.'})}}],usage:{prompt_tokens:100,completion_tokens:50}})});
+ const first=await (await t.send()).json();assert.equal(first.status,'review_required');assert.equal(first.failure.stage,'quality');assert.equal(first.failure.code,'PROGRAM_QUALITY_REJECTED');assert.deepEqual(first.failure.checks,['CHINESE_REQUIRED']);assert(!JSON.stringify(first).includes('TEST-QWEN-KEY'));assert.equal(first.content,undefined);
  const modelCalls=()=>t.calls.filter(x=>x.url.includes('maas.aliyuncs.com')).length;const before=modelCalls();t.restart();assert.deepEqual((await (await t.send()).json()).failure,first.failure);assert.equal(modelCalls(),before);
 });
 test('actual comprehensive review uncertainty is reported without reclassifying it as an error',async()=>{
  const t=await fixture({flags:{LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_PLUS_REVIEW_APPROVED:'true',LESSON_REVISION_ENABLED:'true'},provider:async input=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(input.auditMode?{verdict:'uncertain',issues:[{field:'definitionZh',quote:'冰',reasonZh:'所选词义的对应关系尚不确定。',suggestionZh:'需要进一步核对。'}],checkedFields:input.fieldPaths}:lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}})});
  const first=await (await t.send()).json();assert.equal(first.status,'review_required');assert.equal(first.failure.code,'REVIEW_UNCERTAIN');assert.equal(first.failure.stage,'review');assert.equal(first.content,undefined);assert.equal(first.failure.issues[0].field,'definitionZh');
  const calls=t.calls.filter(x=>x.url.includes('maas.aliyuncs.com')).length;t.restart();assert.equal((await (await t.send()).json()).failure.code,'REVIEW_UNCERTAIN');assert.equal(t.calls.filter(x=>x.url.includes('maas.aliyuncs.com')).length,calls);
+});
+test('mixed Chinese explanation requires full independent review and a wrong embedded gloss is corrected before admission',async()=>{
+ const bad='ice 通常作不可数名词，a piece of ice 表示一杯冰。',good='ice 通常作不可数名词，a piece of ice 表示一块冰。';let generations=0,reviews=0;
+ const t=await fixture({flags:{LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_PLUS_REVIEW_APPROVED:'true',LESSON_REVISION_ENABLED:'true'},provider:async input=>{
+  let result;
+  if(input.auditMode){
+   reviews++;assert.equal(input.auditMode,'comprehensive');assert(input.fieldPaths.includes('explanationZh'));
+   const text=input.draft.explanationZh;assert([bad,good].includes(text));
+   result={verdict:text===bad?'rejected':'approved',checkedFields:input.fieldPaths,issues:text===bad?[{field:'explanationZh',quote:'一杯冰',reasonZh:'piece 在这个搭配中表示一块，不是一杯。',suggestionZh:'将量词解释为一块。'}]:[]};
+  }else{
+   generations++;if(input.revision)assert.equal(input.revision.draft.explanationZh,bad);
+   result={...lesson,explanationZh:input.revision?good:bad};
+  }
+  return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+ }});
+ const first=await(await t.send()).json();assert.equal(first.status,'ready');assert.equal(first.content.details.explanationZh,good);assert.equal(generations,2);assert.equal(reviews,2);
+ const retained=JSON.stringify([...t.storage.rows.values()]);assert(retained.includes(bad));
+ const count=t.calls.length;t.restart();const cached=await(await t.send()).json();assert.equal(cached.status,'ready');assert.equal(cached.content.details.explanationZh,good);assert.equal(t.calls.length,count);
 });
 test('cloud admission rejects missing auth, foreign origins, disabled flags and unsafe configuration before the coordinator',async()=>{
  const t=await fixture();

@@ -19,6 +19,12 @@ const lesson={status:'candidate',reasonZh:'',word:'ice',targetSense:'frozen wate
   examples:[{en:'The ice melted.',zh:'冰融化了。'},{en:'Put ice in the glass.',zh:'在杯子里放冰。'},
     {en:'The lake was covered with ice.',zh:'湖面结了冰。'}],
   usage:[{en:'a piece of ice',zh:'一块冰。'}],forms:[],confusion:[],explanationZh:'通常用作不可数名词。'};
+test('useful Chinese explanation with English constructions reaches independent review intact',async()=>{
+ const draft={...lesson,explanationZh:'ice 通常作不可数名词，可以用 a piece of ice 表示一块冰。数量由量词表达，例句中的冰均指凝固的水。'};
+ const rawOutput=JSON.stringify(draft),result=await sample.generateSample(input,{config,approved:true,reserve:async()=>{},fetcher:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:rawOutput}}],usage:{prompt_tokens:100,completion_tokens:50}})});
+ assert.equal(result.status,'review_required');assert.equal(result.checked,false);assert.equal(result.quality.semanticReviewed,false);
+ assert.deepEqual(result.lesson,draft);assert.equal(result.rawOutput,rawOutput);
+});
 test('bounded other-sense evidence reaches the model unchanged and malformed contrasts never reserve or fetch',async()=>{
  const dictionaryContext={entryId:'ice',senseId:'ice#1',partOfSpeech:'noun',definition:'frozen water',contrastSenses:[{senseId:'ice#2',definition:'an unfriendly manner',examples:['Her voice was ice.']}]};let calls=0;
  const options={config,approved:true,reserve:async()=>{},fetcher:async(url,request)=>{calls++;const sent=JSON.parse(JSON.parse(request.body).messages[1].content);assert.deepEqual(sent.dictionaryContext,dictionaryContext);return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}});}};
@@ -31,11 +37,11 @@ test('generation preserves mixed optional teaching and raw evidence for independ
  const rawOutput=JSON.stringify(draft),result=await sample.generateSample(input,{config,approved:true,reserve:async()=>{},fetcher:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:rawOutput}}],usage:{prompt_tokens:100,completion_tokens:50}})});
  assert.deepEqual(result.lesson,draft);assert.equal(result.rawOutput,rawOutput);assert.equal(result.status,'review_required');assert.equal(result.checked,false);
 });
-test('generation preserves and rejects an unpaired English fragment in Chinese explanation before review',async()=>{
+test('an embedded English gloss is preserved for semantic review, never declared correct by the generator',async()=>{
  const draft={...lesson,explanationZh:'搭配 graze in a meadow 表示在草地上放牧。'},rawOutput=JSON.stringify(draft);
  const result=await sample.generateSample(input,{config,approved:true,reserve:async()=>{},fetcher:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:rawOutput}}],usage:{prompt_tokens:100,completion_tokens:50}})});
- assert.equal(result.status,'quality_rejected');assert.equal(result.checked,false);assert.equal(result.quality.semanticReviewed,false);
- assert(result.quality.issues.some(x=>x.code==='EXPLANATION_LANGUAGE'));assert.deepEqual(result.lesson,draft);assert.equal(result.rawOutput,rawOutput);
+ assert.equal(result.status,'review_required');assert.equal(result.checked,false);assert.equal(result.quality.semanticReviewed,false);
+ assert.deepEqual(result.lesson,draft);assert.equal(result.rawOutput,rawOutput);
 });
 test('later selected dictionary examples reach generation without increasing the total evidence bound',async()=>{
  const dictionaryContext={entryId:'ice',senseId:'ice#1',partOfSpeech:'noun',definition:'frozen water',examples:Array.from({length:6},(_,i)=>`Source example ${i+1} with ice.`)};
