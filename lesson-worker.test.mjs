@@ -126,6 +126,11 @@ async function fixture({baseline='0',provider,flags={}}={}){
  const request=({token=env.LESSON_ACCESS_TOKEN,from=origin,method='POST',word='ice',wordId='word-id',requestId='request-id',path='/api/lookup',signal,body,ip='192.0.2.1'}={})=>new Request('https://service.example'+path,{method,signal,headers:{Origin:from,'CF-Connecting-IP':ip,...(token?{Authorization:'Bearer '+token}:{}),'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify(body??{word,wordId,requestId})}:{})});
  return {env,storage,calls,publicKey,request,send:options=>worker.fetch(request(options),env),backgroundDone:()=>Promise.all(background),restart:()=>{coordinator=new LessonCoordinator(state,env,{fetcher});},get quotaCalls(){return quotaCalls;},get doCalls(){return doCalls;}};
 }
+test('native response preserves refusal metadata and restart reuses the paid result',async()=>{
+ const t=await fixture({provider:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({...lesson,explanationZh:'ice 表示冰。'})}}],usage:{prompt_tokens:100,completion_tokens:50}})});
+ const first=await (await t.send()).json();assert.equal(first.status,'review_required');assert.equal(first.failure.stage,'quality');assert.equal(first.failure.code,'PROGRAM_QUALITY_REJECTED');assert.deepEqual(first.failure.checks,['EXPLANATION_LANGUAGE']);assert(!JSON.stringify(first).includes('TEST-QWEN-KEY'));assert.equal(first.content,undefined);
+ const modelCalls=()=>t.calls.filter(x=>x.url.includes('maas.aliyuncs.com')).length;const before=modelCalls();t.restart();assert.deepEqual((await (await t.send()).json()).failure,first.failure);assert.equal(modelCalls(),before);
+});
 test('cloud admission rejects missing auth, foreign origins, disabled flags and unsafe configuration before the coordinator',async()=>{
  const t=await fixture();
  for(const options of [{token:''},{token:'wrong'},{from:'https://foreign.example'}])assert.equal((await t.send(options)).status,403);

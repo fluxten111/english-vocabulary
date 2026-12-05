@@ -1,5 +1,17 @@
 # english-vocabulary project rules
 
+## 2026-12-05 current explicit authorization and eighteen-item check
+
+The user approved one repair PR for task1 (blocked on-demand lessons) and task2 (V0.1.2 acceptance and old-record preservation); cost reconciliation is after user acceptance. This resumes those tasks, superseding the older governance-only pause. Do not create a second PR or merge/deploy production before explicit user approval of the reviewed result. No new owner diagnostic endpoint is approved. Preserve existing monetary ceiling/history.
+Before delivery, explicitly report G01-G18 status with evidence using the PR template; the complete do/do-not/evidence list is in the existing project collaboration protocol section12. These are manual execution/delivery requirements, not an installed automatic enforcer. Never claim permanent compliance from writing the checklist. Preserve historical issue IDs and prior review rounds.
+
+## Latest explicit user control — overrides older carrier approvals
+
+- If the user has not explicitly requested a PR, ask before choosing either to open a PR or to proceed without one. Do not create first and explain afterward. A closed PR or necessary corrective carrier is not an exception; previous repair/merge/release approval does not authorize a new PR. Local reviewable, uncommitted preparation is allowed while that decision is pending.
+- Freeze the current requested scope. A password change does not silently include historical lesson-semantic repairs, extra branches or production diagnostic endpoints. Record other issues and ask before materially expanding scope, checks, time or spending. Do not start a new large audit cycle by default for a small change; retain existing review requirements and ask about any disproportionate plan before executing it.
+- Current priority is governance correction from the user feedback, not automatically resuming product work. Record repeated G06/G07/G10/G12/G18 failures; writing rules is not proof of lasting compliance. No new PR, merge, production diagnostic deployment or paid model calls are authorized by this rule-edit task. The owner diagnostic deployment was rejected by automatic approval review and has not run; do not bypass that rejection.
+
+
 ## Mandatory collaboration, issue memory and MD handoff
 
 - Latest V012-Q6: the user explicitly chose a familiar self-set website password rather than remembering/copying the backend random token. Implement separate password login and expiring/revocable sessions, optional device remembrance, no plaintext password in code/log/learning backup, persistent login throttling, and preserve existing owner token/API keys, financial gates and learning records. This replaces the pending long-token manual-entry handoff. The original V012-Q1–Q5 verification remains unfinished; do not report only the login child as whole-version completion. Do not publish the user-provided password or private configuration. Authentication expands review impact: independently review all owned code and the full delta, retain prior sixteen rounds, and follow the applicable preview/approval/release requirements.
