@@ -1,7 +1,7 @@
 import {SAMPLE_MODEL,RESERVATION_CNY} from './q3b-qwen.mjs';
 import {contentDigest} from '../content.mjs';
 import {reviewDictionary,reviewFields,translationFields,reviewRequestDigest,checkFocusedReview,validBackTranslations} from './semantic-review.mjs';
-export const REVIEW_PROMPT_VERSION='20261204.7';
+export const REVIEW_PROMPT_VERSION='20261205.10';
 export const PLUS_REVIEW_MODEL='qwen3.7-plus-2026-05-26';
 export function reviewModelFor(input,config){
  if(config?.plusReviewApproved!==undefined&&typeof config.plusReviewApproved!=='boolean')throw Error('INVALID_REVIEW_MODE');
@@ -116,11 +116,24 @@ const tasks={
  another synonym, more detail, nicer wording or a supposedly more common collocation. If your
  reasoning admits that a sentence is valid, equivalent or needs no mandatory change, OMIT that
  issue. Unverified preferences about frequency or subtle wording are not proven errors.
- Return exactly verdict, issues, checkedFields. checkedFields lists EVERY supplied fieldPaths
+ Return exactly verdict, issues, checkedFields, checks. checkedFields lists EVERY supplied fieldPaths
  entry once. issues contains up to4 substantive issues, each with exactly field, quote, reasonZh,
  suggestionZh. quote is an exact substring of that original field, at most100 characters;
  each Chinese reason and minimal correction is at most100 characters. Approved has no issues;
- rejected/uncertain has at least one. No rewritten lesson, back-translation transcript or commentary.`,
+ rejected/uncertain has at least one.
+ checks must contain exactly one row for EACH supplied detailFields entry, with exactly field,
+ backTranslationEn, comparisonEn, judgment (equivalent, mismatch or uncertain). Each English
+ evidence string is at most900 characters and must be English prose with NO Chinese characters,
+ including quoted Chinese text; translate that text instead. Chinese quotations belong only in
+ issues.quote, not in these English evidence strings. Back-translate the ACTUAL Chinese literally; do not
+ repair its meaning using the English you expected. For explanationZh include EVERY embedded
+ English phrase and adjacent Chinese gloss in the comparison: identify who acts, who is acted on,
+ and the verb's actual transitivity. Independently compare any contrast or necessary-property
+ claim with the SELECTED definition, preserving qualifiers such as usually and possible human
+ creation/management. Distinguish a typical scene from a defining requirement. State the actual
+ discrepancy, not merely that you checked. mismatch/uncertain requires an issue for that field;
+ a field with an issue cannot be marked equivalent. No approval with mismatch or uncertainty.
+ No rewritten lesson or extra commentary.`,
  meaning:`Audit ONLY sense, POS, grammar and usage claims. Compare every English example and
 usage row plus explanationZh/forms/confusion against the FULL dictionary evidence. Check
 genuine inflections versus derivatives and misleading restrictions. Do not rewrite a correct
@@ -175,15 +188,15 @@ export async function reviewGeneratedSample(input,{config,approved=false,reserve
  const dictionary=reviewDictionary(input.candidate);
  const fields=reviewFields(input.generated.lesson);
  const messages=mode==='blind_translation'?[{role:'system',content:blindSystem},{role:'user',content:JSON.stringify({auditMode:mode,fields:Object.fromEntries(translationFields(input.generated.lesson).map(key=>[key,fields[key]]))})}]:[{role:'system',content:mode==='legacy'?system:focused+'\n'+tasks[mode==='meaning_recheck'?'meaning':translation?'translation':mode]+(mode==='meaning'||mode==='meaning_recheck'?'\nReturn exactly verdict and issues.':'')},
-  {role:'user',content:JSON.stringify({word:input.word,dictionary,draft:input.generated.lesson,...(mode==='legacy'?{}:{auditMode:mode,fieldPaths:Object.keys(fields),...(translation?{translationFields:translationFields(input.generated.lesson),backTranslations:input.backTranslations||[]}:{}),priorIssues:input.priorIssues||[]})})}];
+  {role:'user',content:JSON.stringify({word:input.word,dictionary,draft:input.generated.lesson,...(mode==='legacy'?{}:{auditMode:mode,fieldPaths:Object.keys(fields),...(mode==='comprehensive'?{detailFields:['definitionZh','explanationZh'].filter(key=>Object.hasOwn(fields,key))}:{}),...(translation?{translationFields:translationFields(input.generated.lesson),backTranslations:input.backTranslations||[]}:{}),priorIssues:input.priorIssues||[]})})}];
  const thinking=(translation||mode==='comprehensive')&&config.reviewThinking===true;
  const thinkingBudget=1024;
- const maxTokens=mode==='comprehensive'?(thinking?2024:1000):thinking?3424:translation||mode==='blind_translation'?2400:1200;
+ const maxTokens=mode==='comprehensive'?(thinking?3024:2000):thinking?3424:translation||mode==='blind_translation'?2400:1200;
  const bytes=new TextEncoder().encode(JSON.stringify(messages)).length;if(bytes>18000)throw Error('SAMPLE_TOO_LARGE');
  if(signal?.aborted)throw Error('CANCELLED');await reserve(reservation);
  if(signal?.aborted)throw Error('CANCELLED');
  // Explicit opt-in experiment, same model and tariff. max_completion_tokens
- // includes reasoning;1024 thinking tokens leave1000/2400 for the answer.
+ // includes reasoning;1024 thinking tokens leave2000/2400 for the answer.
  // https://help.aliyun.com/en/model-studio/qwen-api-via-openai-chat-completions
  let response;try{response=await fetcher(base.href.replace(/\/$/,'')+'/chat/completions',{method:'POST',redirect:'error',signal:AbortSignal.timeout(thinking?90000:45000),
   headers:{Authorization:'Bearer '+config.apiKey,'Content-Type':'application/json'},body:JSON.stringify({model,messages,temperature:0,enable_thinking:thinking,...(thinking?{thinking_budget:thinkingBudget,max_completion_tokens:maxTokens}:{max_tokens:maxTokens}),response_format:{type:'json_object'}})});}catch{throw Error('QWEN_NETWORK_OR_TIMEOUT');}

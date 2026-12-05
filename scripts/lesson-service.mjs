@@ -4,11 +4,17 @@ import {audioUrl} from '../dictionary-provider.mjs';
 import {prepareLesson} from './prepare-lesson.mjs';
 import {compileReviewedMaterial} from './lesson-material.mjs';
 import {reviewDictionary} from './semantic-review.mjs';
+import {publicLessonFailure} from '../lesson-failure.mjs';
 // Backend orchestration: providers and the admission decision are explicit dependencies.
 // No default reviewer, implicit paid retry, client secret or preselected word whitelist.
 export function createLessonService({inspect,generate,review,revise,store,policyVersion,generationVersion,reviewVersion='20261201.1'}){
  if(![inspect,generate,review].every(x=>typeof x==='function')||!store||typeof policyVersion!=='string'||!policyVersion.trim())throw Error('ADMISSION_POLICY_REQUIRED');
  const pending=new Map();let queue=Promise.resolve();
+ const blocked=(stage,code,reason,details={})=>({status:'review_required',reason,failure:publicLessonFailure({stage,code,...details})});
+ const qualityFailure=(material,stage)=>blocked(material.status==='uncertain'&&stage==='quality'?'generation':stage,material.status==='uncertain'?'GENERATION_UNCERTAIN':'PROGRAM_QUALITY_REJECTED','生成或修正内容未通过检查，原稿和词表已保留。',{
+  checks:(material.quality?.issues||[]).map(x=>x.code),
+  issues:(material.quality?.issues||[]).filter(x=>x.code==='EXPLANATION_LANGUAGE').map(x=>({field:'explanationZh',reasonZh:x.message}))
+ });
  const matches=(candidate,word)=>candidate&&(norm(candidate.headword||'')===word||candidate.matchedForm===word)&&candidate.definition&&candidate.partOfSpeech;
  const identityFor=async(word,candidate)=>({word,senseId:candidate.senseId,accent:'US',difficulty:'basic',version:'admission-20261130.1-'+await contentDigest({candidate,policyVersion})});
  async function readyFromCache(word){
@@ -45,7 +51,7 @@ export function createLessonService({inspect,generate,review,revise,store,policy
   const candidates=(raw?.candidates||[]).filter(c=>matches(c,word));
   if(!candidates.length)return {status:'not_found',reason:'词典未找到匹配词条，请检查拼写。'};
   const selected=candidates.find(c=>c.pronunciations?.some(p=>p.accent==='US'&&p.ipa&&p.audioId&&p.url===audioUrl(p.audioId)));
-  if(!selected)return {status:'review_required',reason:'已找到词义，但还没有这个词义对应的可靠原音。'};
+  if(!selected)return blocked('dictionary','DICTIONARY_AUDIO_MISSING','已找到词义，但还没有这个词义对应的可靠原音。');
   const contrastSenses=candidates.filter(c=>c.entryId===selected.entryId&&c.partOfSpeech===selected.partOfSpeech&&c.senseId!==selected.senseId)
    .slice(0,3).map(c=>({senseId:c.senseId,definition:c.definition.slice(0,300),examples:(c.examples||[]).filter(x=>typeof x==='string').slice(0,1).map(x=>x.slice(0,240))}));
   const candidate=contrastSenses.length?{...selected,contrastSenses}:selected;
@@ -69,7 +75,7 @@ export function createLessonService({inspect,generate,review,revise,store,policy
    });live();return row.value.generated;
   }
   let generated=await repairQuality(draft.value.generated);
-  if(generated.status!=='review_required')return {status:'review_required',reason:'生成内容未通过质量检查，保留词表，未进入学习。'};
+  if(generated.status!=='review_required')return qualityFailure(generated,qualityRepairs?'correction':'quality');
   async function decide(material){
    live();
    if(typeof revise!=='function')return review({word,candidate,generated:material},{signal});
@@ -93,12 +99,12 @@ export function createLessonService({inspect,generate,review,revise,store,policy
     live();const dictionaryContext=reviewDictionary(candidate);
     return {generated:await revise({word,targetSenseHint:candidate.definition,dictionaryContext,revision:{draft:previous.lesson,issues}},{signal})};
    });live();generated=await repairQuality(corrected.value.generated);
-   if(generated?.status!=='review_required')return {status:'review_required',reason:'讲解修正未通过质量检查，原词表与材料已保留。'};
+   if(generated?.status!=='review_required')return qualityFailure(generated,'correction');
    decision=await decide(generated);live();
   }
   if(!decision?.approved){
    if(typeof revise!=='function')await store.getOrCreate({...identity,version:'review-result-'+fingerprint+'-'+crypto.randomUUID()},async()=>({decision:decision||{approved:false},at:new Date().toISOString()}));
-   return {status:'review_required',reason:'生成讲解仍需核对，未作为合格教材使用。'};
+   return blocked('review',(decision?.verdict??decision?.rawReview?.verdict)==='uncertain'?'REVIEW_UNCERTAIN':'CONTENT_REJECTED','生成讲解仍需核对，未作为合格教材使用。',{issues:decision?.issues});
   }
   const row=await store.getOrCreate(identity,async()=>{
    live();

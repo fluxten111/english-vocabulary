@@ -3,6 +3,25 @@ import {createLessonService} from './lesson-service.mjs';import {createLessonSto
 const candidate={entryId:'ice',senseId:'ice#1',headword:'ice',partOfSpeech:'noun',definition:'water frozen solid',pronunciations:[{ipa:'aɪs',accent:'US',audioId:'ice00001',url:'https://media.merriam-webster.com/audio/prons/en/us/mp3/i/ice00001.mp3'}]};
 const generated={status:'review_required',usage:{costCny:0.001},lesson:{word:'ice',partOfSpeech:'noun',definitionEn:'Water frozen solid.',definitionZh:'冰',cueEn:'Water frozen solid.',targetSense:'冰',examples:[{en:'The ice melted.',zh:'冰融化了。'},{en:'Put ice in the glass.',zh:'杯里放冰。'},{en:'There is ice outside.',zh:'外面有冰。'}],usage:[{en:'a piece of ice',zh:'一块冰'}],forms:[],confusion:[],explanationZh:'表示物质时通常不可数。'}};
 async function fixture(fn){const dir=await mkdtemp(join(tmpdir(),'lesson-service-'));try{await fn(createLessonStore(join(dir,'cache.json')));}finally{await rm(dir,{recursive:true,force:true});}}
+test('cached format refusal identifies the check without recharging or exposing the draft',()=>fixture(async store=>{
+ let calls=0;const draft={...generated,status:'quality_rejected',quality:{issues:[{code:'EXPLANATION_LANGUAGE',message:'详细说明不能混写英文。'}]}};
+ const options={store,policyVersion:'failure-metadata',inspect:async()=>({candidates:[candidate]}),generate:async()=>{calls++;return draft;},review:async()=>assert.fail('format refusal must not enter semantic approval')};
+ for(let i=0;i<2;i++){
+  const r=await createLessonService(options).lookup('ice');assert.equal(r.status,'review_required');assert.equal(r.failure.stage,'quality');assert.equal(r.failure.code,'PROGRAM_QUALITY_REJECTED');assert.deepEqual(r.failure.checks,['EXPLANATION_LANGUAGE']);assert.equal(r.content,undefined);assert.equal(r.lesson,undefined);
+ }assert.equal(calls,1);
+}));
+test('an unsuccessful format correction reports the correction stage and retains both drafts',()=>fixture(async store=>{
+ const rejected=text=>({...generated,status:'quality_rejected',quality:{issues:[{code:'EXPLANATION_LANGUAGE',message:'详细说明需要调整。'}]},lesson:{...generated.lesson,explanationZh:text}});
+ const original=rejected('原稿 ice'),revised=rejected('修订稿 ice');
+ const service=createLessonService({store,policyVersion:'failure-after-repair',inspect:async()=>({candidates:[candidate]}),generate:async()=>original,revise:async()=>revised,review:async()=>assert.fail('invalid format cannot be approved')});
+ const r=await service.lookup('ice');assert.equal(r.failure.stage,'correction');assert.equal(r.failure.code,'PROGRAM_QUALITY_REJECTED');
+ const rows=Object.values((await store.exportBackup()).entries);assert(rows.some(x=>x.value.generated?.lesson.explanationZh==='原稿 ice'));assert(rows.some(x=>x.value.generated?.lesson.explanationZh==='修订稿 ice'));assert.equal(r.content,undefined);
+}));
+test('semantic uncertainty and missing dictionary audio remain distinct refusals',()=>fixture(async store=>{
+ const options={store,policyVersion:'failure-other-stages',inspect:async()=>({candidates:[candidate]}),generate:async()=>generated,review:async()=>({approved:false,revisionAllowed:false,rawReview:{verdict:'uncertain'},issues:[{field:'definitionZh',reasonZh:'本次词义需要核对。',quote:'private source'}]})};
+ const r=await createLessonService(options).lookup('ice');assert.equal(r.failure.code,'REVIEW_UNCERTAIN');assert.deepEqual(r.failure.issues,[{field:'definitionZh',reasonZh:'本次词义需要核对。'}]);
+ const noAudio=await createLessonService({...options,policyVersion:'missing-audio',inspect:async()=>({candidates:[{...candidate,pronunciations:[]}]}),generate:async()=>assert.fail('missing audio must not generate')}).lookup('ice');assert.equal(noAudio.failure.code,'DICTIONARY_AUDIO_MISSING');assert.equal(noAudio.failure.stage,'dictionary');
+}));
 test('a structurally valid false article rule reaches independent review and rejection preserves the draft without admission',()=>fixture(async store=>{
  const bad='注意 lantern 是可数名词，单数前需加冠词 a 或 the，复数直接加 s。',material={...generated,lesson:{...generated.lesson,explanationZh:bad}};let reviews=0,generations=0;
  const options={store,policyVersion:'article-semantic-boundary',inspect:async()=>({candidates:[candidate]}),generate:async()=>{generations++;return material;},revise:async()=>assert.fail('a non-revisable rejection must not rewrite the draft'),review:async input=>{

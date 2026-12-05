@@ -1,4 +1,5 @@
 import {norm} from './core.mjs';
+import {publicLessonFailure} from './lesson-failure.mjs';
 import {contentDigest} from './content.mjs';
 import {inspectDictionaryResponse} from './dictionary-provider.mjs';
 import {createLessonService} from './scripts/lesson-service.mjs';
@@ -128,7 +129,8 @@ export class LessonCoordinator {
   try{
    const runtime=await this.initialize(config),result=await runtime.service.lookup(body.word,{signal:request.signal});
    const envelope={schema:1,requestId:body.requestId,wordId:body.wordId,normalizedForm:norm(body.word),provider:'merriam-webster/learners'};
-   return reply(config.origin,result.status==='ready'?{...envelope,status:'ready',content:await sealMaterial(result,runtime.privateKey,runtime.publicKey)}:{...envelope,status:result.status==='not_found'?'not_found':'review_required'});
+   const failure=publicLessonFailure(result.failure);
+   return reply(config.origin,result.status==='ready'?{...envelope,status:'ready',content:await sealMaterial(result,runtime.privateKey,runtime.publicKey)}:{...envelope,status:result.status==='not_found'?'not_found':'review_required',...(failure?{failure}:{})});
   }catch(error){
    const quota=['BUDGET_EXHAUSTED','GENERATION_BLOCKED','DICTIONARY_QUOTA'].includes(error.message),configuration=['UNCONFIGURED','INVALID_BASELINE','BASELINE_MISMATCH'].includes(error.message);
    return reply(config.origin,{code:quota?'QUOTA':configuration?'UNCONFIGURED':'LOOKUP_FAILED'},quota?429:503);

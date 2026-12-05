@@ -1,4 +1,5 @@
 import {norm} from '../core.mjs';
+import {publicLessonFailure} from '../lesson-failure.mjs';
 export function createLessonHandler({origin,service,seal,authorize}){
  const expected=new URL(origin);const loopback=expected.protocol==='http:'&&expected.hostname==='127.0.0.1';
  if(expected.origin!==origin||(!loopback&&expected.protocol!=='https:'))throw Error('INVALID_ORIGIN');
@@ -24,7 +25,8 @@ export function createLessonHandler({origin,service,seal,authorize}){
   try{
    const result=await service.lookup(body.word,{signal:request.signal});
    if(result.status==='ready')return send({...envelope,status:'ready',content:await seal(result)});
-   return send({...envelope,status:result.status==='not_found'?'not_found':'review_required'});
+   const failure=publicLessonFailure(result.failure);
+   return send({...envelope,status:result.status==='not_found'?'not_found':'review_required',...(failure?{failure}:{})});
   }catch(error){const exhausted=['BUDGET_EXHAUSTED','GENERATION_BLOCKED'].includes(error.message);return send({code:exhausted?'QUOTA':'LOOKUP_FAILED'},exhausted?429:503);}
  };
 }

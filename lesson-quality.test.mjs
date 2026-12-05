@@ -34,15 +34,14 @@ test('missing Chinese, repeated examples and answer-bearing cues cannot pass mec
   }
 });
 test('mechanical success still explicitly requires semantic review',()=>{const r=inspectLessonQuality(lesson);assert.equal(r.acceptable,true);assert.equal(r.semanticReviewed,false);});
-test('new-generation Chinese explanation format rejects mixed English without editing or declaring semantics',()=>{
+test('Chinese explanations can quote English while retaining the complete text for semantic review',()=>{
  for(const explanationZh of ['常见搭配 graze in a meadow 表示在草地上放牧。','这个 café 用法需要另行解释。','这里用 Ａ 表示一个。']){
   const draft={...lesson,explanationZh},before=structuredClone(draft);
-  const q=inspectLessonQuality(draft,undefined,{chineseExplanationOnly:true});
-  assert.equal(q.acceptable,false);assert(q.issues.some(x=>x.code==='EXPLANATION_LANGUAGE'));
+  const q=inspectLessonQuality(draft);
+  assert.equal(q.acceptable,true);
   assert.equal(q.semanticReviewed,false);assert.deepEqual(draft,before);
-  assert.equal(inspectLessonQuality(draft).acceptable,true,'legacy format keeps its original checks');
  }
- const q=inspectLessonQuality(lesson,undefined,{chineseExplanationOnly:true});
+ const q=inspectLessonQuality(lesson);
  assert.equal(q.acceptable,true);assert.equal(q.semanticReviewed,false);assert.equal(lesson.examples[0].en,'Record the date.');
 });
 test('Latin phonetic notations are rejected while normal slashes and hyphens remain allowed',()=>{
