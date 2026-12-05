@@ -104,7 +104,7 @@ export function createLessonService({inspect,generate,review,revise,store,policy
   }
   if(!decision?.approved){
    if(typeof revise!=='function')await store.getOrCreate({...identity,version:'review-result-'+fingerprint+'-'+crypto.randomUUID()},async()=>({decision:decision||{approved:false},at:new Date().toISOString()}));
-   return blocked('review',decision?.rawReview?.verdict==='uncertain'?'REVIEW_UNCERTAIN':'CONTENT_REJECTED','生成讲解仍需核对，未作为合格教材使用。',{issues:decision?.issues});
+   return blocked('review',(decision?.verdict??decision?.rawReview?.verdict)==='uncertain'?'REVIEW_UNCERTAIN':'CONTENT_REJECTED','生成讲解仍需核对，未作为合格教材使用。',{issues:decision?.issues});
   }
   const row=await store.getOrCreate(identity,async()=>{
    live();

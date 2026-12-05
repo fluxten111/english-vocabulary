@@ -131,6 +131,11 @@ test('native response preserves refusal metadata and restart reuses the paid res
  const first=await (await t.send()).json();assert.equal(first.status,'review_required');assert.equal(first.failure.stage,'quality');assert.equal(first.failure.code,'PROGRAM_QUALITY_REJECTED');assert.deepEqual(first.failure.checks,['EXPLANATION_LANGUAGE']);assert(!JSON.stringify(first).includes('TEST-QWEN-KEY'));assert.equal(first.content,undefined);
  const modelCalls=()=>t.calls.filter(x=>x.url.includes('maas.aliyuncs.com')).length;const before=modelCalls();t.restart();assert.deepEqual((await (await t.send()).json()).failure,first.failure);assert.equal(modelCalls(),before);
 });
+test('actual comprehensive review uncertainty is reported without reclassifying it as an error',async()=>{
+ const t=await fixture({flags:{LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_PLUS_REVIEW_APPROVED:'true',LESSON_REVISION_ENABLED:'true'},provider:async input=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(input.auditMode?{verdict:'uncertain',issues:[{field:'definitionZh',quote:'冰',reasonZh:'所选词义的对应关系尚不确定。',suggestionZh:'需要进一步核对。'}],checkedFields:input.fieldPaths}:lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}})});
+ const first=await (await t.send()).json();assert.equal(first.status,'review_required');assert.equal(first.failure.code,'REVIEW_UNCERTAIN');assert.equal(first.failure.stage,'review');assert.equal(first.content,undefined);assert.equal(first.failure.issues[0].field,'definitionZh');
+ const calls=t.calls.filter(x=>x.url.includes('maas.aliyuncs.com')).length;t.restart();assert.equal((await (await t.send()).json()).failure.code,'REVIEW_UNCERTAIN');assert.equal(t.calls.filter(x=>x.url.includes('maas.aliyuncs.com')).length,calls);
+});
 test('cloud admission rejects missing auth, foreign origins, disabled flags and unsafe configuration before the coordinator',async()=>{
  const t=await fixture();
  for(const options of [{token:''},{token:'wrong'},{from:'https://foreign.example'}])assert.equal((await t.send(options)).status,403);
