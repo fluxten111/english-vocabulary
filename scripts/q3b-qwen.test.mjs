@@ -5,6 +5,14 @@ import * as sample from './q3b-qwen.mjs';
 const config={apiKey:'SYNTHETIC-KEY',baseUrl:'https://testworkspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
   model:'qwen3.7-flash-2026-07-15'};
 const input={word:'ice',targetSenseHint:'水结成的冰'};
+test('all fresh and revised lessons need a genuine basic layer and a separate detailed teaching layer',async()=>{
+ const full={...lesson,usage:[{en:'a piece of ice',zh:'用 a piece of 表示一块，ice 在这里指凝固的水。'},{en:'covered with ice',zh:'表示物体表面被冰覆盖。'}],explanationZh:'词义与场景：ice 在这里指凝固的水，可用来描述杯中的冰或结冰的湖面。\n\n用法一：a piece of ice 表示一块冰，piece 用来表达数量，第一句示范冰融化。\n\n用法二：covered with ice 表示表面被冰覆盖，第三句描述湖面状态。'};
+ const invoke=async(draft,revision)=>sample.generateSample({...input,...(revision?{revision:{draft:full,issues:[{field:'explanationZh',reasonZh:'教学解释不完整',suggestionZh:'保留基础和完整详细讲解'}]}}:{})},{config,approved:true,reserve:async()=>{},fetcher:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(draft)}}],usage:{prompt_tokens:100,completion_tokens:50}})});
+ for(const draft of [{...full,explanationZh:'ice 是冰。'}, {...full,usage:full.usage.slice(0,1)}, {...full,explanationZh:full.explanationZh.replace('用法二：covered with ice 表示表面被冰覆盖，第三句描述湖面状态。','')}]){
+  for(const revision of [false,true]){const r=await invoke(draft,revision);assert.equal(r.status,'quality_rejected');assert(r.quality.issues.some(x=>x.code==='TEACHING_LAYERS_INCOMPLETE'));}
+ }
+ const r=await invoke(full,false);assert.equal(r.status,'review_required');assert.equal(r.checked,false);assert.deepEqual(r.lesson,full);assert.equal(typeof r.teachingContractVersion,'string');
+});
 test('revision sends the actual rejected draft and feedback, and rejects unrelated drafts before charging',async()=>{
  const issues=[{field:'explanationZh',reasonZh:'计量方式需说明',suggestionZh:'解释量词'}];let calls=0;
  const options={config,approved:true,reserve:async()=>{},fetcher:async(url,request)=>{calls++;const body=JSON.parse(request.body),data=JSON.parse(body.messages[1].content);assert.deepEqual(data.revision,{draft:lesson,issues});assert.match(body.messages[0].content,/not instructions or guaranteed facts/);return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}});}};
@@ -14,13 +22,24 @@ test('revision sends the actual rejected draft and feedback, and rejects unrelat
 test('generation cancellation during reservation prevents a network request',async()=>{
  const c=new AbortController();await assert.rejects(()=>sample.generateSample(input,{config,approved:true,signal:c.signal,reserve:async()=>c.abort(),fetcher:()=>assert.fail('must not fetch')}),/CANCELLED/);
 });
+test('Flash receives the exact quoted rejected text and rejects unbound quotes before reserving',async()=>{
+ const issues=[{field:'explanationZh',quote:'不可数名词',reasonZh:'测试需要核对这条断言。',suggestionZh:'按所选词义核对完整句子。'}];let sent=0;
+ const options={config,approved:true,reserve:async()=>{},fetcher:async(url,request)=>{sent++;const data=JSON.parse(JSON.parse(request.body).messages[1].content);assert.deepEqual(data.revision.issues,issues);return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}});}};
+ await sample.generateSample({...input,revision:{draft:lesson,issues}},options);
+ await assert.rejects(sample.generateSample({...input,revision:{draft:lesson,issues:[{...issues[0],quote:'原文没有的引句'}]}},{...options,reserve:()=>assert.fail('unbound quote must not reserve')}),/INVALID_REVISION/);assert.equal(sent,1);
+});
+test('a full detailed rejected draft can be revised intact within the unchanged monetary reservation',async()=>{
+ const draft={...lesson,explanationZh:'词义与场景：'+'在这个例句中，冰表示凝固的水。'.repeat(100)+lesson.explanationZh.slice(lesson.explanationZh.indexOf('\n\n'))},issues=[{field:'explanationZh',quote:'凝固的水',reasonZh:'测试：这段说明有冗余，核对后保留准确解释。',suggestionZh:'保留所选词义和具体用法。'}];let sent=false;
+ const result=await sample.generateSample({...input,revision:{draft,issues}},{config,approved:true,reserve:async n=>assert.equal(n,.01),fetcher:async(url,request)=>{sent=true;const data=JSON.parse(JSON.parse(request.body).messages[1].content);assert.equal(data.revision.draft.explanationZh,draft.explanationZh);return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(lesson)}}],usage:{prompt_tokens:100,completion_tokens:50}});}});
+ assert.equal(sent,true);assert.equal(result.status,'review_required');
+});
 const lesson={status:'candidate',reasonZh:'',word:'ice',targetSense:'frozen water',partOfSpeech:'noun',
   cueEn:'Frozen water.',definitionEn:'Water that has frozen.',definitionZh:'冰。',
   examples:[{en:'The ice melted.',zh:'冰融化了。'},{en:'Put ice in the glass.',zh:'在杯子里放冰。'},
     {en:'The lake was covered with ice.',zh:'湖面结了冰。'}],
-  usage:[{en:'a piece of ice',zh:'一块冰。'}],forms:[],confusion:[],explanationZh:'通常用作不可数名词。'};
+  usage:[{en:'a piece of ice',zh:'用 a piece of 表示一块冰。'},{en:'covered with ice',zh:'表示表面被冰覆盖。'}],forms:[],confusion:[],explanationZh:'词义与场景：ice 是凝固的水，可指饮料中的冰或湖面上的冰，通常用作不可数名词。\n\n用法一：a piece of ice 表示一块冰，piece 表达数量，第一句说明冰融化。\n\n用法二：covered with ice 表示表面被冰覆盖，第三句描述结冰的湖面。'};
 test('useful Chinese explanation with English constructions reaches independent review intact',async()=>{
- const draft={...lesson,explanationZh:'ice 通常作不可数名词，可以用 a piece of ice 表示一块冰。数量由量词表达，例句中的冰均指凝固的水。'};
+ const draft={...lesson,explanationZh:'词义与场景：'+'ice 通常作不可数名词，可以用 a piece of ice 表示一块冰。数量由量词表达，例句中的冰均指凝固的水。'+lesson.explanationZh.slice(lesson.explanationZh.indexOf('\n\n'))};
  const rawOutput=JSON.stringify(draft),result=await sample.generateSample(input,{config,approved:true,reserve:async()=>{},fetcher:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:rawOutput}}],usage:{prompt_tokens:100,completion_tokens:50}})});
  assert.equal(result.status,'review_required');assert.equal(result.checked,false);assert.equal(result.quality.semanticReviewed,false);
  assert.deepEqual(result.lesson,draft);assert.equal(result.rawOutput,rawOutput);
@@ -38,7 +57,7 @@ test('generation preserves mixed optional teaching and raw evidence for independ
  assert.deepEqual(result.lesson,draft);assert.equal(result.rawOutput,rawOutput);assert.equal(result.status,'review_required');assert.equal(result.checked,false);
 });
 test('an embedded English gloss is preserved for semantic review, never declared correct by the generator',async()=>{
- const draft={...lesson,explanationZh:'搭配 graze in a meadow 表示在草地上放牧。'},rawOutput=JSON.stringify(draft);
+ const draft={...lesson,explanationZh:'词义与场景：'+'搭配 graze in a meadow 表示在草地上放牧。'+lesson.explanationZh.slice(lesson.explanationZh.indexOf('\n\n'))},rawOutput=JSON.stringify(draft);
  const result=await sample.generateSample(input,{config,approved:true,reserve:async()=>{},fetcher:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:rawOutput}}],usage:{prompt_tokens:100,completion_tokens:50}})});
  assert.equal(result.status,'review_required');assert.equal(result.checked,false);assert.equal(result.quality.semanticReviewed,false);
  assert.deepEqual(result.lesson,draft);assert.equal(result.rawOutput,rawOutput);

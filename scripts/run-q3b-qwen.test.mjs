@@ -29,7 +29,7 @@ test('sample runner saves five unreviewed results; invoking it again neither cha
         word,targetSense:'synthetic sense',partOfSpeech:'TEST ONLY',cueEn:'A synthetic hint.',
         definitionEn:'Synthetic definition.',definitionZh:'测试释义',
         examples:[{en:'First test.',zh:'一'},{en:'Second test.',zh:'二'},{en:'Third test.',zh:'三'}],
-        usage:[{en:'Test usage.',zh:'测试用法'}],forms:[],confusion:[],explanationZh:'测试说明'})}}],
+        usage:[{en:'First test usage.',zh:'测试用法一'},{en:'Second test usage.',zh:'测试用法二'}],forms:[],confusion:[],explanationZh:'词义与场景：测试说明。\n\n用法一：第一条测试搭配。\n\n用法二：第二条测试搭配。'})}}],
       usage:{prompt_tokens:1000,completion_tokens:100}});
     }};
     const first=await runQwenSample(options);assert.equal(calls,5);

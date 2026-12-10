@@ -1,13 +1,13 @@
-import {createInputChecker,inspectInput} from './spelling.mjs?v=20261204-v012-login';
-import {createFeedbackClient,feedbackRequest} from './sentence-feedback.mjs?v=20261204-v012-login';
-import {createRecorder} from './recording.mjs?v=20261204-v012-login';
-import {fresh,parse,scanInput,splitPhraseInput,norm,originalGroupWords,deferUnavailable,createBatch,session,selectContinueSession,getOrCreateReplay,currentId,ready,act,validate,merge,transaction,latestSentenceEvent,addSentenceFeedback,reviseSentence} from './core.mjs?v=20261204-v012-login';
-import {createPlayback} from './media.mjs?v=20261204-v012-login';
-import {createPreparer,createDictionaryClient,checkReviewedContent,reviewedUpgrade,canonical,preparationMessage,isRecalledContent} from './content.mjs?v=20261204-v012-login';
-import {contentConfig,sentenceFeedbackConfig} from './config.mjs?v=20261204-v012-login';
-import {reviewedContent,reviewedLessons} from './review-catalog.mjs?v=20261204-v012-login';
-import {lessonDetailMarkup} from './lesson-detail.mjs?v=20261204-v012-login';
-import {createGenerationLogin} from './generation-login.mjs?v=20261204-v012-login';
+import {createInputChecker,inspectInput} from './spelling.mjs?v=20261210-v012-dual-layers2';
+import {createFeedbackClient,feedbackRequest} from './sentence-feedback.mjs?v=20261210-v012-dual-layers2';
+import {createRecorder} from './recording.mjs?v=20261210-v012-dual-layers2';
+import {fresh,parse,scanInput,splitPhraseInput,norm,originalGroupWords,deferUnavailable,createBatch,session,selectContinueSession,getOrCreateReplay,currentId,ready,act,validate,merge,transaction,latestSentenceEvent,addSentenceFeedback,reviseSentence} from './core.mjs?v=20261210-v012-dual-layers2';
+import {createPlayback} from './media.mjs?v=20261210-v012-dual-layers2';
+import {createPreparer,createDictionaryClient,checkReviewedContent,reviewedUpgrade,canonical,preparationMessage,isRecalledContent,MAX_WAIT_MS} from './content.mjs?v=20261210-v012-dual-layers2';
+import {contentConfig,sentenceFeedbackConfig} from './config.mjs?v=20261210-v012-dual-layers2';
+import {reviewedContent,reviewedLessons} from './review-catalog.mjs?v=20261210-v012-dual-layers2';
+import {lessonDetailMarkup} from './lesson-detail.mjs?v=20261210-v012-dual-layers2';
+import {createGenerationLogin} from './generation-login.mjs?v=20261210-v012-dual-layers2';
 const $=s=>document.querySelector(s), app=$('#app'), error=$('#error');
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const checkInput=createInputChecker();
@@ -91,7 +91,7 @@ async function auditStoredContent(){
 }
 const dictionaryLookup=createDictionaryClient(contentConfig,{reviews:reviewedContent,lessons:reviewedLessons,getAccessToken:()=>generationLogin.getToken(),onAccessDenied:token=>generationLogin.invalidate(token)});
 const preparer=createPreparer({
-  requestWaitMs:contentConfig.localPreview||contentConfig.generationEnabled?60000:15000,
+  requestWaitMs:contentConfig.generationEnabled?MAX_WAIT_MS:contentConfig.localPreview?60000:15000,
   getBatch:id=>db.batches.find(b=>b.id===id),
   getWords:id=>{const batch=db.batches.find(b=>b.id===id);return batch?batch.wordIds.map(wid=>db.words.find(w=>w.id===wid)):[];},
   usable,lookup:(word,options)=>word.content&&!usable(word)&&!(isRecalledContent(word.content,contentConfig.recalledReviewIds)&&checkedContent.get(word.id)===canonical(word.content))?Promise.resolve({status:'review_required'}):dictionaryLookup(word,options),
@@ -153,14 +153,15 @@ function paintPreparation(latest=null,batchId=null){
     const configured=remoteConfigured||localCount>0;
     const busy=status?.status==='preparing'&&preparer.isRunning(id);
     const configurationCode=complete===total||remoteConfigured?null:'UNCONFIGURED';
-    let message=busy?'正在准备已核对的学习内容。':complete===total?'本批内容已就绪，可以开始学习。':configurationCode?preparationMessage(configurationCode):status?.code?preparationMessage(status.code):recalled?preparationMessage('RECALLED_CONTENT'):status?.needsReview?'部分词的可靠录音或教学内容待补充；已就绪的内容和当前位置均已保留。':configured?'词表已保存，点击生成按钮开始准备学习内容。':'这些词的学习内容尚待核对；当前没有准备任务正在运行。';
+    const attentionCode=Object.values(status?.items||{}).find(x=>['REVIEW_ROUND_LIMIT','REVISION_UNCHANGED'].includes(x.code))?.code;
+    let message=busy?'正在准备已核对的学习内容。':complete===total?'本批内容已就绪，可以开始学习。':configurationCode?preparationMessage(configurationCode):status?.code?preparationMessage(status.code):attentionCode?preparationMessage(attentionCode):recalled?preparationMessage('RECALLED_CONTENT'):status?.needsReview?'部分词的可靠录音或教学内容待补充；已就绪的内容和当前位置均已保留。':configured?'词表已保存，点击生成按钮开始准备学习内容。':'这些词的学习内容尚待核对；当前没有准备任务正在运行。';
     const elapsed=busy?Math.min(150,Math.floor((Date.now()-status.startedAt)/1000)):Math.floor((status?.elapsedMs||0)/1000);
     const details=busy?`已用 ${elapsed} 秒 · 本轮最多 150 秒${status.estimateMs!==null?` · 预计查询还需约 ${Math.ceil(status.estimateMs/1000)} 秒`:' · 剩余时间正在估算'}`:status?.status==='timeout'?'本轮已结束；重试只处理未完成部分。':'';
     const baseKey=canonical({status:status?.status,code:status?.code,complete,total,finished:status?.finished,needsReview:status?.needsReview,failed:status?.failed,busy,configured,items:status?.items});
     if(box.dataset.view===baseKey){const time=box.querySelector('.prep-time-live');if(time)time.textContent=details;continue;}
     const itemsOpen=box.querySelector('.preparation-items')?.open;
     box.dataset.view=baseKey;
-    box.innerHTML=`<div class="prep-heading"><strong>${busy?'正在准备':complete===total?'内容已就绪':status?.status==='timeout'?'准备超时，已停止等待':!configured?'尚未开始内容准备':'内容准备状态'}</strong><span>${complete} / ${total} 词就绪</span></div><progress max="${total}" value="${complete}" aria-label="已就绪词数"></progress><p role="status">${escape(message)}</p>${details?`<p class="prep-time prep-time-live">${escape(details)}</p>`:''}${status&&!['UNCONFIGURED','PERMISSION_REQUIRED'].includes(status.code)?`<p class="prep-time">已处理 ${Math.max(0,Math.min(total,(status.finished||0)-(status.blocked||0)))} / ${total} · 待核对 ${status.needsReview||0} · 失败或缺项 ${status.failed||0}${status.blocked?` · 未开始 ${status.blocked}`:''}</p>`:''}<div class="row"><button class="text-button" data-prepare="${escape(id)}" ${busy||!configured||loadFailed?'disabled':''}>${status?'重新生成未完成内容':'生成学习内容'}</button>${!configured?'<button class="text-button" data-go="settings">查看接入步骤 →</button>':''}</div><p class="helper">仅点击生成按钮才会请求在线生成（可能产生费用）；已就绪内容直接复用。</p>`;
+    box.innerHTML=`<div class="prep-heading"><strong>${busy?'正在准备':complete===total?'内容已就绪':status?.status==='timeout'?'准备超时，已停止等待':!configured?'尚未开始内容准备':'内容准备状态'}</strong><span>${complete} / ${total} 词就绪</span></div><progress max="${total}" value="${complete}" aria-label="已就绪词数"></progress><p role="status">${escape(message)}</p>${details?`<p class="prep-time prep-time-live">${escape(details)}</p>`:''}${status&&!['UNCONFIGURED','PERMISSION_REQUIRED'].includes(status.code)?`<p class="prep-time">已处理 ${Math.max(0,Math.min(total,(status.finished||0)-(status.blocked||0)))} / ${total} · 待核对 ${status.needsReview||0} · 失败或缺项 ${status.failed||0}${status.blocked?` · 未开始 ${status.blocked}`:''}</p>`:''}<div class="row"><button class="text-button" data-prepare="${escape(id)}" ${busy||!configured||loadFailed?'disabled':''}>${status?'继续准备未完成内容':'生成学习内容'}</button>${!configured?'<button class="text-button" data-go="settings">查看接入步骤 →</button>':''}</div><p class="helper">仅点击生成按钮才会请求在线生成（可能产生费用）；已就绪内容直接复用。</p>`;
     const itemRows=batch.wordIds.map((wid,i)=>{const word=db.words.find(w=>w.id===wid);return `<li><span>${active?'第 '+(i+1)+'项':escape(word.surface)}</span><span>${preparationState(word,status,id)}</span></li>`;}).join('');
     box.insertAdjacentHTML('beforeend',`<details class="preparation-items"><summary>查看逐词准备状态</summary><ul class="input-item-status">${itemRows}</ul></details>`);
     if(itemsOpen)box.querySelector('.preparation-items').open=true;
@@ -476,6 +477,7 @@ function renderStudy(){
     identity.innerHTML=`<h3 class="answer" lang="en">${escape(w.surface)}</h3><p class="lesson-ipa">/${escape(c.ipa)}/ <span class="lesson-source">${escape(c.ipaAccent)}</span></p>${c.partOfSpeech?`<p class="lesson-word-class">${escape(c.partOfSpeech)} · 本次词义</p>`:''}`;
     header.append(identity,meta);meta.append($('#mediaStatus'));content.append(header);
     if(notice)content.append(notice);
+    content.insertAdjacentHTML('beforeend','<h4 class="lesson-label">基础讲解</h4>');
     if(c.chinese&&c.chineseSource){
       const translation=document.createElement('p');translation.className='translation lesson-translation';translation.id='lessonTranslation';translation.hidden=false;translation.textContent=c.chinese;content.append(translation);
     }else content.append(document.createTextNode('暂无已核对中文释义'));

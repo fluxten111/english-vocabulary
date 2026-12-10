@@ -1,7 +1,8 @@
+import {TEACHING_LAYER_REQUIREMENTS} from './teaching-contract.mjs';
 import {SAMPLE_MODEL,RESERVATION_CNY} from './q3b-qwen.mjs';
 import {contentDigest} from '../content.mjs';
 import {reviewDictionary,reviewFields,translationFields,reviewRequestDigest,checkFocusedReview,validBackTranslations} from './semantic-review.mjs';
-export const REVIEW_PROMPT_VERSION='20261205.10';
+export const REVIEW_PROMPT_VERSION='20261210.layers.2';
 export const PLUS_REVIEW_MODEL='qwen3.7-plus-2026-05-26';
 export function reviewModelFor(input,config){
  if(config?.plusReviewApproved!==undefined&&typeof config.plusReviewApproved!=='boolean')throw Error('INVALID_REVIEW_MODE');
@@ -192,6 +193,7 @@ export async function reviewGeneratedSample(input,{config,approved=false,reserve
  const thinking=(translation||mode==='comprehensive')&&config.reviewThinking===true;
  const thinkingBudget=1024;
  const maxTokens=mode==='comprehensive'?(thinking?3024:2000):thinking?3424:translation||mode==='blind_translation'?2400:1200;
+ if(mode!=='blind_translation')messages[0].content+='\nAudit this authoring contract against the existing draft; do not write a replacement. Missing or hollow basic/detailed teaching is an error on the affected field, not a style preference. Check meaning, scene, both explained actual usage patterns, and example connections; headings alone are insufficient. Optional forms/confusion may remain empty.\n'+TEACHING_LAYER_REQUIREMENTS+'\nAs reviewer, return only the previously specified audit schema, never a generated lesson.';
  const bytes=new TextEncoder().encode(JSON.stringify(messages)).length;if(bytes>18000)throw Error('SAMPLE_TOO_LARGE');
  if(signal?.aborted)throw Error('CANCELLED');await reserve(reservation);
  if(signal?.aborted)throw Error('CANCELLED');

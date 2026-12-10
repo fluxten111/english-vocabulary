@@ -1,9 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {createLessonWorker,LessonCoordinator} from './lesson-worker.mjs';
 import {createWorker,DictionaryQuota} from './dictionary-worker.mjs';
 import {createDurableLessonStore,createDurablePaidGate} from './scripts/durable-lesson-store.mjs';
 import {checkReviewedContent,contentDigest} from './content.mjs';
+import {GENERATION_PROMPT_VERSION} from './scripts/q3b-qwen.mjs';
+import {reviewFields} from './scripts/semantic-review.mjs';
 
 const listedRows=(rows,{prefix=''}={})=>new Map([...rows].filter(([key])=>key.startsWith(prefix)).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([key,value])=>[key,structuredClone(value)]));
 class MemoryStorage {
@@ -14,9 +17,40 @@ class MemoryStorage {
  transaction(fn){const task=this.queue.then(async()=>{const rows=structuredClone(this.rows);const tx={get:async key=>structuredClone(rows.get(key)),put:async(key,value)=>{if(this.fail?.(key,value))throw Error('TEST_STORAGE_FAILURE');rows.set(key,structuredClone(value));},list:async options=>listedRows(rows,options)};const value=await fn(tx);this.rows=rows;return value;});this.queue=task.catch(()=>{});return task;}
 }
 const identity={word:'ice',senseId:'ice#1',accent:'US',difficulty:'basic',version:'TEST-1'};
+test('cloud ready admission binds the generation teaching contract, not only the review model',async()=>{
+ const t=await fixture();assert.equal((await (await t.send()).json()).status,'ready');
+ const rows=Object.values((await createDurableLessonStore(t.storage).exportBackup()).entries);
+ const ready=rows.find(row=>row.value.status==='ready');
+ assert(ready.value.admission.policyVersion.includes('|generation:'+GENERATION_PROMPT_VERSION));
+});
 const flashModel='qwen3.7-flash-2026-07-15',plusModel='qwen3.7-plus-2026-05-26';
 const origin='https://site.example';
 const loginPassword='TEST-ONLY-simple-password';
+test('deployed dual flow uses Flash generation, independent Plus and GLM audit, repair and durable cached admission',async()=>{
+ const deployment=await readFile(new URL('./wrangler.toml',import.meta.url),'utf8');
+ const flags=Object.fromEntries([...deployment.matchAll(/^(LESSON_[A-Z_]+)\s*=\s*"(true|false)"\s*$/gm)].map(([,key,value])=>[key,value]));
+ assert.equal(flags.LESSON_DUAL_REVIEW_ENABLED,'true');
+ let generations=0,secondary=0;const t=await fixture({flags:{...flags,GLM_API_KEY:'TEST-GLM',LESSON_LOGIN_SALT:'0'.repeat(32),LESSON_LOGIN_HASH:'0'.repeat(64)},provider:async(input,calls)=>{
+  const sent=JSON.parse(calls.at(-1).options.body);let result;
+  if(sent.model===flashModel){generations++;result={...lesson,definitionZh:input.revision?'冰':'错误测试定义'};}
+  else {assert(['qwen3.7-plus-2026-05-26','glm-5.3-flash'].includes(sent.model));assert.equal(input.auditMode,undefined);const reject=sent.model==='glm-5.3-flash'&&++secondary===1;
+   const issues=reject?[{field:'definitionZh',quote:'错误测试定义',reasonZh:'测试定义与所选义项不符。',suggestionZh:'按冻结的水这一义项修正。'}]:[];
+   result={verdict:reject?'rejected':'approved',issues,fieldChecks:Object.keys(reviewFields(input.draft)).map(field=>({field,judgment:issues.some(i=>i.field===field)?'error':'correct',reasonEn:'Synthetic evidence comparison for this field.'}))};}
+  return Response.json({id:'TEST-response-'+calls.length,model:sent.model,choices:[{finish_reason:'stop',message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:100,completion_tokens:50}});
+ }});
+ const r=await t.send();assert.equal(r.status,200);const result=await r.json();assert.equal(result.status,'ready');assert.equal(result.content.chinese,'冰');assert.equal(generations,2);
+ const requests=t.calls.filter(c=>c.url.endsWith('/chat/completions'));const models=requests.map(c=>JSON.parse(c.options.body).model);assert.equal(models.length,6);for(const offset of [0,3]){assert.equal(models[offset],flashModel);assert.deepEqual(models.slice(offset+1,offset+3).sort(),[plusModel,'glm-5.3-flash'].sort());}
+ assert(requests.filter(c=>c.url.includes('open.bigmodel.cn')).every(c=>c.options.headers.Authorization==='Bearer TEST-GLM'));
+ const before=t.calls.length;t.restart();assert.equal((await(await t.send()).json()).status,'ready');assert.equal(t.calls.length,before);
+ const paid=await createDurablePaidGate(t.storage,{initialExposureNano:0,glmReviewApproved:true}).snapshot();assert.equal(paid.receipts.length,6);assert.equal(paid.knownNano,1760000);
+});
+test('GLM is review-only, explicitly approved, and its retained receipt cannot be rebound to another model',async()=>{
+ const storage=new MemoryStorage(),operationKey='c'.repeat(64);let calls=0;const call=async reserve=>{calls++;await reserve(.04);return {usage:{costCny:.002},result:'retained'};};
+ for(const [kind,approved]of [['generate',true],['review',false]])await assert.rejects(createDurablePaidGate(storage,{initialExposureNano:0,glmReviewApproved:approved}).run(kind,call,{operationKey,model:'glm-5.3-flash'}),/INVALID_PAID_MODEL/);
+ assert.equal(calls,0);const gate=createDurablePaidGate(storage,{initialExposureNano:0,glmReviewApproved:true});await gate.run('review',call,{operationKey,model:'glm-5.3-flash'});assert.equal(calls,1);
+ await gate.run('review',call,{operationKey,model:'glm-5.3-flash'});assert.equal(calls,1);await assert.rejects(gate.run('review',call,{operationKey,model:plusModel}),/INVALID_PAID_MODEL/);
+ const snapshot=await createDurablePaidGate(storage,{initialExposureNano:0}).snapshot();assert.equal(snapshot.knownNano,2000000);
+});
 async function loginFixture(){
  const salt='00112233445566778899aabbccddeeff';
  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(loginPassword),'PBKDF2',false,['deriveBits']);
@@ -109,9 +143,9 @@ test('only owner environment configuration can extend the cloud budget',async()=
  const snapshot=await createDurablePaidGate(approved.storage,{initialExposureNano:1200000000,ceilingNano:2250000000}).snapshot();
  assert.equal(snapshot.ceilingNano,2250000000);assert.equal(snapshot.initialExposureNano,1200000000);assert.equal(snapshot.receipts.length,2);
 });
-const lesson={status:'candidate',reasonZh:'',word:'ice',targetSense:'frozen water',partOfSpeech:'noun',cueEn:'Frozen water.',definitionEn:'Water that is frozen.',definitionZh:'冰',examples:[{en:'The ice melted.',zh:'冰化了。'},{en:'Put ice in the glass.',zh:'往杯里放冰。'},{en:'There is ice outside.',zh:'外面有冰。'}],usage:[{en:'a piece of ice',zh:'一块冰'}],forms:[],confusion:[],explanationZh:'通常不可数，可用量词计数。'};
+const lesson={status:'candidate',reasonZh:'',word:'ice',targetSense:'frozen water',partOfSpeech:'noun',cueEn:'Frozen water.',definitionEn:'Water that is frozen.',definitionZh:'冰',examples:[{en:'The ice melted.',zh:'冰化了。'},{en:'Put ice in the glass.',zh:'往杯里放冰。'},{en:'There is ice outside.',zh:'外面有冰。'}],usage:[{en:'a piece of ice',zh:'一块冰'},{en:'put ice in the glass',zh:'往杯子里放冰'}],forms:[],confusion:[],explanationZh:'词义与场景：通常不可数，可用量词计数。\n\n用法一：a piece of ice 表示一块冰，piece 表达数量。\n\n用法二：put ice in the glass 表示往杯中放冰，第二句是一个具体指令。'};
 const dictionary=[{meta:{id:'ice'},hwi:{hw:'ice',prs:[{ipa:'aɪs',sound:{audio:'ice00001'}}]},fl:'noun',def:[{sseq:[[['sense',{sn:'1',dt:[['text','frozen water'],['vis',[{t:'Ice covered the lake.'}]]]}]]]}]}];
-const chinesePaths=['definitionZh','examples[0].zh','examples[1].zh','examples[2].zh','usage[0].zh','explanationZh'];
+const chinesePaths=['definitionZh','examples[0].zh','examples[1].zh','examples[2].zh','usage[0].zh','usage[1].zh','explanationZh'];
 // Synthetic provider-protocol evidence; these fixtures do not prove AI accuracy.
 function evidenced(input,result){
  if(input.auditMode!=='comprehensive')return result;
@@ -133,7 +167,7 @@ async function fixture({baseline='0',provider,flags={}}={}){
 }
 test('native response preserves refusal metadata and restart reuses the paid result',async()=>{
  const t=await fixture({provider:async()=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({...lesson,explanationZh:'Frozen water is the selected meaning.'})}}],usage:{prompt_tokens:100,completion_tokens:50}})});
- const first=await (await t.send()).json();assert.equal(first.status,'review_required');assert.equal(first.failure.stage,'quality');assert.equal(first.failure.code,'PROGRAM_QUALITY_REJECTED');assert.deepEqual(first.failure.checks,['CHINESE_REQUIRED']);assert(!JSON.stringify(first).includes('TEST-QWEN-KEY'));assert.equal(first.content,undefined);
+ const first=await (await t.send()).json();assert.equal(first.status,'review_required');assert.equal(first.failure.stage,'quality');assert.equal(first.failure.code,'PROGRAM_QUALITY_REJECTED');assert.deepEqual(first.failure.checks,['CHINESE_REQUIRED','TEACHING_LAYERS_INCOMPLETE']);assert(!JSON.stringify(first).includes('TEST-QWEN-KEY'));assert.equal(first.content,undefined);
  const modelCalls=()=>t.calls.filter(x=>x.url.includes('maas.aliyuncs.com')).length;const before=modelCalls();t.restart();assert.deepEqual((await (await t.send()).json()).failure,first.failure);assert.equal(modelCalls(),before);
 });
 test('actual comprehensive review uncertainty is reported without reclassifying it as an error',async()=>{
@@ -141,9 +175,11 @@ test('actual comprehensive review uncertainty is reported without reclassifying 
  const first=await (await t.send()).json();assert.equal(first.status,'review_required');assert.equal(first.failure.code,'REVIEW_UNCERTAIN');assert.equal(first.failure.stage,'review');assert.equal(first.content,undefined);assert.equal(first.failure.issues[0].field,'definitionZh');
  const calls=t.calls.filter(x=>x.url.includes('maas.aliyuncs.com')).length;t.restart();assert.equal((await (await t.send()).json()).failure.code,'REVIEW_UNCERTAIN');assert.equal(t.calls.filter(x=>x.url.includes('maas.aliyuncs.com')).length,calls);
 });
-test('mixed Chinese explanation requires full independent review and a wrong embedded gloss is corrected before admission',async()=>{
- const bad='ice 通常作不可数名词，a piece of ice 表示一杯冰。',good='ice 通常作不可数名词，a piece of ice 表示一块冰。';let generations=0,reviews=0;
- const t=await fixture({flags:{LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_PLUS_REVIEW_APPROVED:'true',LESSON_REVISION_ENABLED:'true'},provider:async input=>{
+test('legacy single Plus mode still uses Flash to write and revise a wrong embedded gloss',async()=>{
+ const bad='词义与场景：ice 通常作不可数名词，a piece of ice 表示一杯冰。\n\n用法一：a piece of ice 表示一块冰，piece 表达数量。\n\n用法二：put ice in the glass 表示往杯中放冰，第二句是一个具体指令。',good='词义与场景：ice 通常作不可数名词，a piece of ice 表示一块冰。\n\n用法一：a piece of ice 表示一块冰，piece 表达数量。\n\n用法二：put ice in the glass 表示往杯中放冰，第二句是一个具体指令。';let generations=0,reviews=0;
+ const deployConfig=await readFile(new URL('./wrangler.toml',import.meta.url),'utf8');
+ const flags=Object.fromEntries([...deployConfig.matchAll(/^(LESSON_[A-Z_]+)\s*=\s*"(true|false)"\s*$/gm)].map(([,key,value])=>[key,value]));
+ const t=await fixture({flags:{...flags,LESSON_DUAL_REVIEW_ENABLED:'false',LESSON_LOGIN_SALT:'0'.repeat(32),LESSON_LOGIN_HASH:'0'.repeat(64)},provider:async input=>{
   let result;
   if(input.auditMode){
    reviews++;assert.equal(input.auditMode,'comprehensive');assert(input.fieldPaths.includes('explanationZh'));
@@ -156,7 +192,11 @@ test('mixed Chinese explanation requires full independent review and a wrong emb
   return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(evidenced(input,result))}}],usage:{prompt_tokens:100,completion_tokens:50}});
  }});
  const first=await(await t.send()).json();assert.equal(first.status,'ready');assert.equal(first.content.details.explanationZh,good);assert.equal(generations,2);assert.equal(reviews,2);
- const retained=JSON.stringify([...t.storage.rows.values()]);assert(retained.includes(bad));
+ const requests=t.calls.filter(call=>call.url.endsWith('/chat/completions')).map(call=>JSON.parse(call.options.body));
+ assert.deepEqual(requests.map(request=>request.model),[flashModel,plusModel,flashModel,plusModel]);
+ const inputs=requests.map(request=>JSON.parse(request.messages[1].content));
+ assert.deepEqual(inputs.map(input=>input.auditMode||(!input.revision?'generate':'revise')),['generate','comprehensive','revise','comprehensive']);
+ const retained=Object.values((await createDurableLessonStore(t.storage).exportBackup()).entries);assert(retained.some(row=>row.value.generated?.lesson?.explanationZh===bad));
  const count=t.calls.length;t.restart();const cached=await(await t.send()).json();assert.equal(cached.status,'ready');assert.equal(cached.content.details.explanationZh,good);assert.equal(t.calls.length,count);
 });
 test('cloud admission rejects missing auth, foreign origins, disabled flags and unsafe configuration before the coordinator',async()=>{
@@ -192,7 +232,7 @@ test('cloud runtime fetch keeps its global receiver for dictionary and model req
 });
 test('a placeholder draft is retained and corrected before independent AI admission',async()=>{
  const t=await fixture({flags:{LESSON_PLUS_REVIEW_APPROVED:'true',LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_REVISION_ENABLED:'true'},provider:async input=>{
-  const result=input.auditMode?{verdict:'approved',issues:[],checkedFields:input.fieldPaths}:input.revision?lesson:{...lesson,usage:[{en:'[noun] + is covered with ice',zh:'被冰覆盖'}]};
+  const result=input.auditMode?{verdict:'approved',issues:[],checkedFields:input.fieldPaths}:input.revision?lesson:{...lesson,usage:[{en:'[noun] + is covered with ice',zh:'被冰覆盖'},{en:'a piece of ice',zh:'一块冰'}]};
   return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(evidenced(input,result))}}],usage:{prompt_tokens:100,completion_tokens:50}});
  }});
  const response=await t.send();assert.equal(response.status,200);assert.equal((await response.json()).status,'ready');
@@ -250,8 +290,8 @@ test('repeated semantic rejection has a fixed correction bound and cached retrie
   else{generated++;result={...lesson,definitionZh:'冰，合成稿第'+generated+'份。'};}
   return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(evidenced(input,result))}}],usage:{prompt_tokens:100,completion_tokens:50}});
  }});
- assert.equal((await (await t.send()).json()).status,'review_required');assert.equal(generated,3);assert.equal(reviewed,3);
- t.restart();assert.equal((await (await t.send()).json()).status,'review_required');assert.equal(generated,3);assert.equal(reviewed,3);
+ const failed=await (await t.send()).json();assert.equal(failed.status,'review_required');assert.equal(failed.failure.code,'REVIEW_ROUND_LIMIT');assert.equal(failed.failure.rounds,4);assert.equal(failed.failure.needsAttention,true);assert.equal(generated,4);assert.equal(reviewed,4);
+ t.restart();assert.equal((await (await t.send()).json()).status,'review_required');assert.equal(generated,4);assert.equal(reviewed,4);
 });
 test('cloud generation signs only independently approved material and reuses durable ready content after restart',async()=>{
  const t=await fixture(),response=await t.send(),body=await response.json();assert.equal(response.status,200);assert.equal(body.status,'ready');
@@ -275,7 +315,7 @@ test('cloud switching to Plus retains the Flash draft and obtains fresh model-bo
  const snapshot=await createDurablePaidGate(t.storage,{initialExposureNano:0}).snapshot();assert.equal(snapshot.receipts.length,7);assert.equal(snapshot.knownNano,1500000);assert.equal(snapshot.unknownNano,0);
 });
 test('single Plus cloud trial requires Plus permission, signs the full review and survives restart without paying twice',async()=>{
- const checkedFields=['word','targetSense','partOfSpeech','cueEn','definitionEn','definitionZh','explanationZh','examples[0].en','examples[0].zh','examples[1].en','examples[1].zh','examples[2].en','examples[2].zh','usage[0].en','usage[0].zh'];
+ const checkedFields=['word','targetSense','partOfSpeech','cueEn','definitionEn','definitionZh','explanationZh','examples[0].en','examples[0].zh','examples[1].en','examples[1].zh','examples[2].en','examples[2].zh','usage[0].en','usage[0].zh','usage[1].en','usage[1].zh'];
  const t=await fixture({flags:{LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true'},provider:async input=>{
   if(input.auditMode){assert.equal(input.auditMode,'comprehensive');assert.deepEqual(input.fieldPaths,checkedFields);}
   return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(evidenced(input,input.auditMode?{verdict:'approved',issues:[],checkedFields}:lesson))}}],usage:{prompt_tokens:100,completion_tokens:50}});
@@ -288,7 +328,7 @@ test('single Plus cloud trial requires Plus permission, signs the full review an
  t.restart();assert.equal((await (await t.send()).json()).status,'ready');assert.equal(t.calls.length,3);
 });
 test('explicit cloud Plus authoring generates a fresh model-bound draft instead of reusing the Flash material',async()=>{
- const checkedFields=['word','targetSense','partOfSpeech','cueEn','definitionEn','definitionZh','explanationZh','examples[0].en','examples[0].zh','examples[1].en','examples[1].zh','examples[2].en','examples[2].zh','usage[0].en','usage[0].zh'];
+ const checkedFields=['word','targetSense','partOfSpeech','cueEn','definitionEn','definitionZh','explanationZh','examples[0].en','examples[0].zh','examples[1].en','examples[1].zh','examples[2].en','examples[2].zh','usage[0].en','usage[0].zh','usage[1].en','usage[1].zh'];
  const t=await fixture({flags:{LESSON_SINGLE_PLUS_REVIEW_ENABLED:'true',LESSON_PLUS_REVIEW_APPROVED:'true'},provider:async input=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(evidenced(input,input.auditMode?{verdict:'approved',issues:[],checkedFields}:lesson))}}],usage:{prompt_tokens:100,completion_tokens:50}})});
  const before=await (await t.send()).json();assert.equal(before.status,'ready');assert.equal(t.calls.length,3);
  t.env.LESSON_PLUS_GENERATION_APPROVED='true';t.restart();const after=await (await t.send()).json();assert.equal(after.status,'ready');assert.equal(t.calls.length,6);

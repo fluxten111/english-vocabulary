@@ -2,9 +2,9 @@ import {canonical,contentDigest} from '../content.mjs';
 
 const hex=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const identityFields=['word','senseId','accent','difficulty','version'];
-const FLASH_MODEL='qwen3.7-flash-2026-07-15',PLUS_MODEL='qwen3.7-plus-2026-05-26';
+const FLASH_MODEL='qwen3.7-flash-2026-07-15',PLUS_MODEL='qwen3.7-plus-2026-05-26',GLM_MODEL='glm-5.3-flash';
 const FLASH_RESERVATION_NANO=10000000,PLUS_RESERVATION_NANO=100000000,CEILING_NANO=1250000000;
-function reservationFor(kind,model){if(model===FLASH_MODEL)return FLASH_RESERVATION_NANO;if(['generate','review'].includes(kind)&&model===PLUS_MODEL)return PLUS_RESERVATION_NANO;throw Error('INVALID_PAID_MODEL');}
+function reservationFor(kind,model){if(model===FLASH_MODEL)return FLASH_RESERVATION_NANO;if(['generate','review'].includes(kind)&&model===PLUS_MODEL)return PLUS_RESERVATION_NANO;if(kind==='review'&&model===GLM_MODEL)return 40000000;throw Error('INVALID_PAID_MODEL');}
 const receiptModel=row=>row.schema===1?FLASH_MODEL:row.model;
 function jsonCopy(value,code){
  try{const copy=JSON.parse(JSON.stringify(value));if(canonical(copy)!==canonical(value))throw Error();return copy;}catch{throw Error(code);}
@@ -76,7 +76,7 @@ async function checkReceipt(row,key){
 }
 // Nanoyuan are integer billionths of CNY. The explicit retained baseline covers
 // the old ledger's entire known/unknown exposure; this adapter never resets it.
-export function createDurablePaidGate(storage,{initialExposureNano,plusGenerationApproved=false,ceilingNano=CEILING_NANO}={}){
+export function createDurablePaidGate(storage,{initialExposureNano,plusGenerationApproved=false,glmReviewApproved=false,ceilingNano=CEILING_NANO}={}){
  if(![CEILING_NANO,2250000000].includes(ceilingNano))throw Error('INVALID_BUDGET');
  if(!Number.isSafeInteger(initialExposureNano)||initialExposureNano<0||initialExposureNano>ceilingNano)throw Error('INVALID_BASELINE');
  let queue=Promise.resolve();
@@ -106,6 +106,7 @@ export function createDurablePaidGate(storage,{initialExposureNano,plusGeneratio
   const live=()=>{if(signal?.aborted)throw Error('CANCELLED');};live();
   if(!['generate','review'].includes(kind)||!hex(operationKey)||typeof call!=='function')throw Error('INVALID_PAID_CALL');
   if(kind==='generate'&&model===PLUS_MODEL&&plusGenerationApproved!==true)throw Error('INVALID_PAID_MODEL');
+  if(model===GLM_MODEL&&(kind!=='review'||glmReviewApproved!==true))throw Error('INVALID_PAID_MODEL');
   const reservationNano=reservationFor(kind,model);
   const key=receiptKey(kind,operationKey);
   const existing=await storage.transaction(async tx=>{const state=await view(tx),row=state.receipts.find(row=>row.kind===kind&&row.operationKey===operationKey);if(row&&receiptModel(row)!==model)throw Error('INVALID_PAID_MODEL');if(row?.status==='complete')return row.result;if(state.status!=='idle')throw Error('GENERATION_BLOCKED');return null;});
