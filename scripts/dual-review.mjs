@@ -2,7 +2,7 @@ import {canonical,contentDigest} from '../content.mjs';
 import {reviewDictionary,reviewFields} from './semantic-review.mjs';
 import {DUAL_REVIEW_PROMPT} from './dual-review-prompt.mjs';
 export {DUAL_REVIEW_PROMPT};
-export const DUAL_REVIEW_VERSION='20261210.layers.2';
+export const DUAL_REVIEW_VERSION='20261210.layers.3';
 const models={primary:'qwen3.7-plus-2026-05-26',secondary:'glm-5.3-flash'};
 export function modelForRole(role){if(!Object.hasOwn(models,role))throw Error('INVALID_REVIEW_ROLE');return models[role];}
 export const dualRequestDigest=(role,data)=>contentDigest({version:DUAL_REVIEW_VERSION,model:modelForRole(role),prompt:DUAL_REVIEW_PROMPT,data});
@@ -11,7 +11,7 @@ export function validateAudit(result,lesson){
  const bad=reason=>({valid:false,reason});
  if(!result||Object.keys(result).sort().join(',')!=='fieldChecks,issues,verdict'||!Array.isArray(result.fieldChecks)||!Array.isArray(result.issues)||result.issues.length>8)return bad('shape');
  const fields=reviewFields(lesson),paths=Object.keys(fields),checks=result.fieldChecks;
- if(!paths.length||checks.length!==paths.length||new Set(checks.map(x=>x?.field)).size!==paths.length||checks.some(x=>!x||Object.keys(x).sort().join(',')!=='field,judgment,reasonEn'||!Object.hasOwn(fields,x.field)||!['correct','error','uncertain'].includes(x.judgment)||!text(x.reasonEn)||!/[A-Za-z]/.test(x.reasonEn)))return bad('coverage');
+ if(!paths.length||checks.length!==paths.length||new Set(checks.map(x=>x?.field)).size!==paths.length||checks.some(x=>!x||Object.keys(x).sort().join(',')!=='field,judgment,reasonEn'||!Object.hasOwn(fields,x.field)||!['correct','error','uncertain'].includes(x.judgment)||!text(x.reasonEn)||!/[A-Za-z]/.test(x.reasonEn)||/\p{Script=Han}/u.test(x.reasonEn)))return bad('coverage');
  if(result.issues.some(x=>!x||Object.keys(x).sort().join(',')!=='field,quote,reasonZh,suggestionZh'||!Object.hasOwn(fields,x.field)||!['quote','reasonZh','suggestionZh'].every(k=>text(x[k]))||x.reasonZh.length>1000||x.suggestionZh.length>1000||!fields[x.field].includes(x.quote)||checks.find(c=>c.field===x.field)?.judgment==='correct'))return bad('issue_binding');
  if(checks.some(x=>x.judgment!=='correct'&&!result.issues.some(i=>i.field===x.field)))return bad('missing_issue');
  const verdict=checks.some(x=>x.judgment==='error')?'rejected':checks.some(x=>x.judgment==='uncertain')?'uncertain':'approved';

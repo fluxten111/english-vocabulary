@@ -29,6 +29,15 @@ test('incomplete field coverage, invented quotes and inconsistent verdicts fail 
 test('feedback admitted for automatic revision respects the actual Flash issue limits',()=>{
  for(const key of ['reasonZh','suggestionZh']){const tooLong={...issue,[key]:'字'.repeat(1001)};assert.equal(validateAudit(audit(lesson,[tooLong]),lesson).valid,false);}
 });
+test('mixed Chinese reasons cannot approve a draft even when both models say correct',async()=>{
+ const mixed=audit(lesson);for(const row of mixed.fieldChecks)row.reasonEn=`已核对 ${row.field}，与原文一致。`;
+ assert.equal(validateAudit(mixed,lesson).valid,false);
+ for(const invalidRoles of [['primary'],['secondary'],['primary','secondary']]){
+  const result=await runDualReview(input,{request:(role,data)=>reply(role,data,invalidRoles.includes(role)?mixed:audit(data.draft))});
+  assert.equal(result.approved,false);assert.equal(result.verdict,'uncertain');assert.equal(result.revisionAllowed,false);
+  assert.equal(result.issues[0].field,'reviewProtocol');
+ }
+});
 test('an unbound or swapped model response cannot approve another draft',async()=>{
  for(const mode of ['model','digest']){const result=await runDualReview(input,{request:async(role,data)=>{const r=await reply(role,data);if(role==='secondary'){if(mode==='model')r.model=modelForRole('primary');else r.inputDigest='unrelated';}return r;}});assert.equal(result.approved,false);assert.equal(result.revisionAllowed,false);}
 });
