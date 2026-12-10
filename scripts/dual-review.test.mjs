@@ -45,6 +45,9 @@ test('English comparison permits Chinese citations without accepting Chinese cla
   ["The noun's gloss '桥' matches the selected sense.",true],
   ["We don't narrow '桥' beyond the selected sense.",true],
   ["'桥' paraphrases the structure-over-water meaning in Chinese.",true],
+  ['Chinese gloss 桥 matches the selected structure-over-water sense.',true],
+  ['Chinese gloss 河流 matches the selected structure-over-water sense.',false],
+  ['definitionZh 桥',false],
   ["definitionZh '桥'",false],
   ["'桥' 已核对 definitionZh，与原文一致。",false],
   ["'桥'",false]
