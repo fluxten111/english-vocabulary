@@ -2,7 +2,7 @@ import {canonical,contentDigest} from '../content.mjs';
 import {reviewDictionary,reviewFields} from './semantic-review.mjs';
 import {DUAL_REVIEW_PROMPT} from './dual-review-prompt.mjs';
 export {DUAL_REVIEW_PROMPT};
-export const DUAL_REVIEW_VERSION='20261210.layers.5';
+export const DUAL_REVIEW_VERSION='20261210.layers.6';
 const models={primary:'qwen3.7-plus-2026-05-26',secondary:'glm-5.3-flash'};
 export function modelForRole(role){if(!Object.hasOwn(models,role))throw Error('INVALID_REVIEW_ROLE');return models[role];}
 export const dualRequestDigest=(role,data)=>contentDigest({version:DUAL_REVIEW_VERSION,model:modelForRole(role),prompt:DUAL_REVIEW_PROMPT,data});
@@ -34,11 +34,23 @@ export async function runDualReview(input,{request,signal}={}){
  const data={word:input.word,dictionary:reviewDictionary(input.candidate),draft:structuredClone(input.generated.lesson),fieldPaths:Object.keys(reviewFields(input.generated.lesson)),priorIssues:structuredClone(input.priorIssues||[])};
  const roles=['primary','secondary'];
  const replies=await Promise.allSettled(roles.map(async role=>{
-  const digest=await dualRequestDigest(role,data);
-  if(signal?.aborted)throw Error('CANCELLED');
-  const value=await request(role,structuredClone(data),{signal});
-  const validation=value?.model===modelForRole(role)&&value?.inputDigest===digest?validateAudit(value.result,data.draft):{valid:false,reason:'request_binding'};
-  return {role,...value,validation};
+  async function audit(payload){
+   const digest=await dualRequestDigest(role,payload);
+   if(signal?.aborted)throw Error('CANCELLED');
+   const value=await request(role,structuredClone(payload),{signal});
+   const validation=value?.model===modelForRole(role)&&value?.inputDigest===digest?validateAudit(value.result,data.draft):{valid:false,reason:'request_binding'};
+   return {role,...value,validation};
+  }
+  const first=await audit(data);
+  // Retry only a bound, otherwise-valid response with malformed reason language.
+  // Never rewrite the lesson, change the other verdict, or hide a billed reply.
+  const invalidFields=(Array.isArray(first.result?.fieldChecks)?first.result.fieldChecks:[]).filter(row=>text(row?.reasonEn)&&Object.hasOwn(reviewFields(data.draft),row.field)&&!englishComparison(row.reasonEn,reviewFields(data.draft)[row.field],row.field)).map(row=>row.field);
+  if(first.validation.reason!=='coverage'||!invalidFields.length||first.result.verdict!=='approved'||first.result.issues?.length!==0)return first;
+  const probe=structuredClone(first.result);
+  for(const row of probe.fieldChecks)if(invalidFields.includes(row.field))row.reasonEn='Protocol language validation probe only.';
+  if(!validateAudit(probe,data.draft).valid)return first;
+  const final=await audit({...data,reviewProtocolCorrection:{code:'REASON_EN_LANGUAGE',fields:invalidFields,attempt:1}});
+  return {...final,protocolAttempts:[first]};
  }));
  // Await both already-sent calls before returning a failure: the second receipt
  // may still be billable and must not be abandoned by Promise.all rejection.

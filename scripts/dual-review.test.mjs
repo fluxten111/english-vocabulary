@@ -59,6 +59,42 @@ test('English comparison permits Chinese citations without accepting Chinese cla
 test('an unbound or swapped model response cannot approve another draft',async()=>{
  for(const mode of ['model','digest']){const result=await runDualReview(input,{request:async(role,data)=>{const r=await reply(role,data);if(role==='secondary'){if(mode==='model')r.model=modelForRole('primary');else r.inputDigest='unrelated';}return r;}});assert.equal(result.approved,false);assert.equal(result.revisionAllowed,false);}
 });
+test('one malformed language response retries only that role on the identical draft and retains both billed replies',async()=>{
+ const calls=[];const result=await runDualReview(input,{request:(role,data)=>{
+  calls.push({role,data});const value=audit(data.draft);
+  if(role==='secondary'&&!data.reviewProtocolCorrection)value.fieldChecks[0].reasonEn='已核对 word，与原文一致。';
+  if(data.reviewProtocolCorrection){assert.equal(role,'secondary');assert.deepEqual(data.draft,lesson);assert.deepEqual(data.reviewProtocolCorrection,{code:'REASON_EN_LANGUAGE',fields:['word'],attempt:1});}
+  return reply(role,data,value);
+ }});
+ assert.equal(result.approved,true);assert.deepEqual(calls.map(x=>x.role).sort(),['primary','secondary','secondary']);
+ assert.equal(result.auditTrail[1].protocolAttempts[0].validation.valid,false);assert.equal(result.auditTrail[1].validation.valid,true);
+});
+test('format retry cannot override a semantic rejection and stops after one invalid retry',async()=>{
+ for(const repair of [true,false]){
+  let secondary=0;const result=await runDualReview(input,{request:(role,data)=>{
+   const value=audit(data.draft,role==='primary'?[issue]:[]);
+   if(role==='secondary'){secondary++;if(!repair||!data.reviewProtocolCorrection)value.fieldChecks[0].reasonEn='中文声明 word。';}
+   return reply(role,data,value);
+  }});
+  assert.equal(secondary,2);assert.equal(result.approved,false);assert.equal(result.verdict,repair?'rejected':'uncertain');
+  assert.equal(result.revisionAllowed,repair);if(repair)assert.deepEqual(result.issues,[issue]);
+ }
+});
+test('a role cannot erase its own rejected or uncertain semantic finding through a format retry',async()=>{
+ for(const verdict of ['rejected','uncertain']){
+  let secondary=0;const result=await runDualReview(input,{request:(role,data)=>{
+   const value=audit(data.draft,role==='secondary'?[issue]:[]);
+   if(role==='secondary'){
+    secondary++;value.verdict=verdict;
+    if(verdict==='uncertain')value.fieldChecks.find(x=>x.field===issue.field).judgment='uncertain';
+    value.fieldChecks[0].reasonEn='已核对 word，与原文一致。';
+   }
+   return reply(role,data,value);
+  }});
+  assert.equal(secondary,1);assert.equal(result.approved,false);assert.equal(result.revisionAllowed,false);
+  assert.deepEqual(result.auditTrail[1].result.issues,[issue]);
+ }
+});
 test('prior concerns reach both reviewers as evidence and bind the request digest',async()=>{
  const withHistory={...input,priorIssues:[issue]};const result=await runDualReview(withHistory,{request:async(role,data)=>{assert.deepEqual(data.priorIssues,[issue]);const without={...data,priorIssues:[]};assert.notEqual(await dualRequestDigest(role,data),await dualRequestDigest(role,without));return reply(role,data);}});assert.equal(result.approved,true);
 });
