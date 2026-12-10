@@ -38,6 +38,21 @@ test('mixed Chinese reasons cannot approve a draft even when both models say cor
   assert.equal(result.issues[0].field,'reviewProtocol');
  }
 });
+test('English comparison permits Chinese citations without accepting Chinese claims or quote-only reasons',()=>{
+ for(const [reason,valid]of [
+  ["Chinese gloss '桥' faithfully renders the selected structure-over-water sense.",true],
+  ['Chinese gloss “桥” faithfully renders the selected structure-over-water sense.',true],
+  ["The noun's gloss '桥' matches the selected sense.",true],
+  ["We don't narrow '桥' beyond the selected sense.",true],
+  ["'桥' paraphrases the structure-over-water meaning in Chinese.",true],
+  ["definitionZh '桥'",false],
+  ["'桥' 已核对 definitionZh，与原文一致。",false],
+  ["'桥'",false]
+ ]){
+  const result=audit(lesson);result.fieldChecks.find(x=>x.field==='definitionZh').reasonEn=reason;
+  assert.equal(validateAudit(result,lesson).valid,valid,reason);
+ }
+});
 test('an unbound or swapped model response cannot approve another draft',async()=>{
  for(const mode of ['model','digest']){const result=await runDualReview(input,{request:async(role,data)=>{const r=await reply(role,data);if(role==='secondary'){if(mode==='model')r.model=modelForRole('primary');else r.inputDigest='unrelated';}return r;}});assert.equal(result.approved,false);assert.equal(result.revisionAllowed,false);}
 });
