@@ -1,5 +1,27 @@
 # english-vocabulary project rules
 
+## 2026-12-10 accepted teaching and production release
+
+- 用户已验收基础/详细讲解形式并明确批准沿原PR14完成必要正式接入、合并和发布原网址；不新建PR，不重复要求同一形式验收，不提前改V0.1.3流程。保留已知质量/网络风险，CI/发布/线上功能分别验证，不把形式通过扩写为全部词义永远无误。
+- 当前正式候选分工：千问3.7 Flash生成/返工，千问3.7 Plus主审，GLM5.3 Flash副审；两者独立审同稿、双方批准才准入。沿用原词典/原音、登录、签名、DO账本及费用上限；GLM只能审核，未知费用不清零。此条覆盖下方旧的Plus单审默认说明。
+
+## 2026-12-05 user-confirmed production model roles
+
+- 默认由千问 3.7 Flash 生成和修订新词的中文释义、英文解释、例句和详细讲解，由千问 3.7 Plus 单独审核原稿和修订稿。音标和原音来自现有词典。用户明确要求改模型时按其要求办理。开发方可以建议变更，须先说明原因、预计费用和测试范围，由用户明确同意后才实施。小样本对照的授权只适用于该次实验，正式默认设置须另经用户同意才可调整。
+- 正式 Worker 候选配置须保持 `LESSON_PLUS_GENERATION_APPROVED = "false"` 与 `LESSON_PLUS_REVIEW_APPROVED = "true"`。CI 使用部署配置检查发送到模型的生成、审核、修订、复审请求。真实验收用 Flash 新生成的材料核对 Plus 审核和页面学习流程，同时复验已知错译与此前未生成过的词。Plus 生成的历史试验稿、缓存结果和模拟响应不得充当 Flash 实测。正式发布后复核在线模型分工，明确区分本地配置、真实试验和生产生效。
+
+## 2026-12-05 current explicit authorization and eighteen-item check
+
+The user approved one repair PR for task1 (blocked on-demand lessons) and task2 (V0.1.2 acceptance and old-record preservation); cost reconciliation is after user acceptance. This resumes those tasks, superseding the older governance-only pause. Do not create a second PR or merge/deploy production before explicit user approval of the reviewed result. No new owner diagnostic endpoint is approved. Preserve existing monetary ceiling/history.
+Before delivery, explicitly report G01-G18 status with evidence using the PR template; the complete do/do-not/evidence list is in the existing project collaboration protocol section12. These are manual execution/delivery requirements, not an installed automatic enforcer. Never claim permanent compliance from writing the checklist. Preserve historical issue IDs and prior review rounds.
+
+## Latest explicit user control — overrides older carrier approvals
+
+- If the user has not explicitly requested a PR, ask before choosing either to open a PR or to proceed without one. Do not create first and explain afterward. A closed PR or necessary corrective carrier is not an exception; previous repair/merge/release approval does not authorize a new PR. Local reviewable, uncommitted preparation is allowed while that decision is pending.
+- Freeze the current requested scope. A password change does not silently include historical lesson-semantic repairs, extra branches or production diagnostic endpoints. Record other issues and ask before materially expanding scope, checks, time or spending. Do not start a new large audit cycle by default for a small change; retain existing review requirements and ask about any disproportionate plan before executing it.
+- Current priority is governance correction from the user feedback, not automatically resuming product work. Record repeated G06/G07/G10/G12/G18 failures; writing rules is not proof of lasting compliance. No new PR, merge, production diagnostic deployment or paid model calls are authorized by this rule-edit task. The owner diagnostic deployment was rejected by automatic approval review and has not run; do not bypass that rejection.
+
+
 ## Mandatory collaboration, issue memory and MD handoff
 
 - Latest V012-Q6: the user explicitly chose a familiar self-set website password rather than remembering/copying the backend random token. Implement separate password login and expiring/revocable sessions, optional device remembrance, no plaintext password in code/log/learning backup, persistent login throttling, and preserve existing owner token/API keys, financial gates and learning records. This replaces the pending long-token manual-entry handoff. The original V012-Q1–Q5 verification remains unfinished; do not report only the login child as whole-version completion. Do not publish the user-provided password or private configuration. Authentication expands review impact: independently review all owned code and the full delta, retain prior sixteen rounds, and follow the applicable preview/approval/release requirements.
@@ -157,3 +179,6 @@
 4. 测试数据与正式数据隔离，不覆盖、清空或污染用户学习记录。使用明确标记的测试数据；临时场景加载器只能存在于隔离预览，不能进入产品构建、公共仓库或正式部署。不得为方便预览放宽内容核对或评分条件。
 5. 环境限制、尚未验证内容、是否仅本机可用及服务停止后不可访问等条件，须在交付前说明；不能将本机链接称为永久线上分支预览。无法提供完整条件时明确标为阻塞，不报告可验收。
 6. 仅在Codex聊天简短提供：预览链接、已准备数据，以及逐项测试表（编号、验证点、操作、预期结果、未验证项）；用户通过/失败按原编号记录，不能省略测试表或预填用户验收。不额外创建报告文件。沿用现有人工合并审批和项目日志要求，用户的局部测试结论不能扩写为整版验收或合并批准。
+
+### 用户确认的文字生成返工流程（2026-12-05）
+Flash 负责生成及修订全部教学文字，Plus 负责独立审核及复审。拒绝时将具体字段、错误原因和修改建议交回 Flash，不能仅返回待核对状态，更不能由 Plus 自己生成后自审。通过后才可进入学习。首次生成审核为第1轮，最多3次返工；第4轮仍失败必须保存每轮原稿、模型/用量、审核结论与时间并明确报告用户排查，不再重复付费滚动。同稿或循环重复提前停止并报告。重启及重复点击复用已保存结果。模型切换另需用户同意；不增加预算、不自动合并或部署。

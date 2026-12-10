@@ -1,8 +1,83 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {createLessonService} from './lesson-service.mjs';import {createLessonStore} from './lesson-store.mjs';import {contentDigest} from '../content.mjs';
+import {compileReviewedMaterial} from './lesson-material.mjs';
 const candidate={entryId:'ice',senseId:'ice#1',headword:'ice',partOfSpeech:'noun',definition:'water frozen solid',pronunciations:[{ipa:'aɪs',accent:'US',audioId:'ice00001',url:'https://media.merriam-webster.com/audio/prons/en/us/mp3/i/ice00001.mp3'}]};
 const generated={status:'review_required',usage:{costCny:0.001},lesson:{word:'ice',partOfSpeech:'noun',definitionEn:'Water frozen solid.',definitionZh:'冰',cueEn:'Water frozen solid.',targetSense:'冰',examples:[{en:'The ice melted.',zh:'冰融化了。'},{en:'Put ice in the glass.',zh:'杯里放冰。'},{en:'There is ice outside.',zh:'外面有冰。'}],usage:[{en:'a piece of ice',zh:'一块冰'}],forms:[],confusion:[],explanationZh:'表示物质时通常不可数。'}};
 async function fixture(fn){const dir=await mkdtemp(join(tmpdir(),'lesson-service-'));try{await fn(createLessonStore(join(dir,'cache.json')));}finally{await rm(dir,{recursive:true,force:true});}}
+test('revision reviews receive retained prior concerns and restart does not repeat a completed paid stage',()=>fixture(async store=>{
+ const concern={field:'explanationZh',quote:'仅天然形成',reasonZh:'形成方式不是所选词义的必要条件。',suggestionZh:'去掉必要来源限制，保留所选词义。'};
+ const bad={...generated,lesson:{...generated.lesson,explanationZh:'冰仅天然形成。'}};let calls=0,revisions=0;
+ const options={store,policyVersion:'retained-concerns',generationVersion:'flash-test',reviewVersion:'dual-test',inspect:async()=>({candidates:[candidate]}),generate:async()=>bad,
+  revise:async()=>{revisions++;return generated;},review:async request=>{calls++;if(calls===1)return {approved:false,verdict:'rejected',revisionAllowed:true,issues:[concern]};assert.deepEqual(request.priorIssues,[concern]);return {approved:true,method:'ai',reviewedBy:'TEST dual',reviewedAt:'2026-12-09T00:00:00Z',evidence:'TEST dual evidence',issues:[]};}};
+ assert.equal((await createLessonService(options).lookup('ice')).status,'ready');assert.equal((await createLessonService(options).lookup('ice')).status,'ready');assert.equal(calls,2);assert.equal(revisions,1);
+}));
+test('four failed review rounds retain every draft and decision and report investigation without paying again on restart',()=>fixture(async store=>{
+ let generations=0,revisions=0,reviews=0;
+ const options={store,policyVersion:'round-limit',generationVersion:'flash-test',reviewVersion:'plus-test',
+  inspect:async()=>({candidates:[candidate]}),
+  generate:async()=>{generations++;return {...generated,model:'TEST-Flash'};},
+  revise:async()=>{revisions++;return {...generated,model:'TEST-Flash',lesson:{...generated.lesson,explanationZh:'第'+revisions+'次修订，仍需核对。'}};},
+  review:async()=>{reviews++;return {approved:false,method:'ai',verdict:'rejected',revisionAllowed:true,issues:[{field:'explanationZh',reasonZh:'合成审核拒绝',suggestionZh:'修正这段讲解'}]};}};
+ for(let i=0;i<2;i++){
+  const result=await createLessonService(options).lookup('ice');
+  assert.equal(result.status,'review_required');assert.equal(result.failure.code,'REVIEW_ROUND_LIMIT');assert.equal(result.failure.rounds,4);assert.equal(result.failure.needsAttention,true);assert.equal(result.content,undefined);
+ }
+ assert.deepEqual([generations,revisions,reviews],[1,3,4]);
+ const rows=Object.values((await store.exportBackup()).entries).map(row=>row.value);
+ const rounds=rows.filter(row=>row.kind==='lesson-workflow-round');
+ assert.deepEqual(rounds.map(row=>row.round),[1,2,3,4]);assert(rounds.every(row=>row.material.lesson&&row.decision.issues.length));
+ assert.equal(rows.filter(row=>row.kind==='lesson-workflow-stop').length,1);
+}));
+test('unchanged Flash revision stops early and reuses stored drafts on restart',()=>fixture(async store=>{
+ let writes=0,checks=0;
+ const options={store,policyVersion:'unchanged',inspect:async()=>({candidates:[candidate]}),generate:async()=>generated,
+ revise:async()=>{writes++;return structuredClone(generated);},review:async()=>{checks++;return {approved:false,revisionAllowed:true,issues:[{field:'explanationZh',reasonZh:'需要修正'}]};}};
+ for(let i=0;i<2;i++){
+  const r=await createLessonService(options).lookup('ice');assert.equal(r.failure.code,'REVISION_UNCHANGED');assert.equal(r.failure.rounds,2);assert.equal(r.content,undefined);
+ }
+ assert.deepEqual([writes,checks],[1,1]);
+ const rows=Object.values((await store.exportBackup()).entries).map(x=>x.value);
+ assert.equal(rows.filter(x=>x.kind==='lesson-workflow-round').length,2);
+}));
+test('a recalled lesson cannot be reviewed again or returned from cache; corrections preserve the original',()=>fixture(async store=>{
+ const approval={approved:true,method:'ai',reviewedBy:'TEST independent',reviewedAt:'2026-12-05T00:00:00Z',evidence:'TEST'};
+ const {content:bad}=await compileReviewedMaterial('ice',candidate,generated,{...approval,audioId:'ice00001'});
+ let revisions=0,reviews=0,lookups=0;
+ const options={store,policyVersion:'recall-recovery',inspect:async()=>{lookups++;return {candidates:[candidate]};},generate:async()=>generated,
+  review:async()=>{reviews++;return approval;},revise:async input=>{
+   revisions++;assert.deepEqual(input.revision.draft,generated.lesson);
+   return {...generated,lesson:{...generated.lesson,explanationZh:'冰通常用作不可数名词；需要计数时用量词。'}};
+  }};
+ assert.equal((await createLessonService(options).lookup('ice')).content.reviewId,bad.reviewId);
+ const recalledReviewIds=[bad.reviewId];
+ const next=await createLessonService({...options,recalledReviewIds}).lookup('ice');
+ assert.equal(next.status,'ready');assert.notEqual(next.content.reviewId,bad.reviewId);
+ assert.equal((await createLessonService({...options,recalledReviewIds}).lookup('ice')).content.reviewId,next.content.reviewId);
+ assert.deepEqual([revisions,reviews,lookups],[1,2,2]);
+ const rows=Object.values((await store.exportBackup()).entries);
+ assert(rows.some(row=>row.value.content?.reviewId===bad.reviewId));
+ const blocked=await createLessonService({...options,policyVersion:'no-revision',revise:undefined,recalledReviewIds}).lookup('ice');
+ assert.equal(blocked.status,'review_required');assert.equal(blocked.content,undefined);assert.equal(reviews,2);
+}));
+test('cached format refusal identifies the check without recharging or exposing the draft',()=>fixture(async store=>{
+ let calls=0;const draft={...generated,status:'quality_rejected',quality:{issues:[{code:'EXPLANATION_LANGUAGE',message:'详细说明不能混写英文。'}]}};
+ const options={store,policyVersion:'failure-metadata',inspect:async()=>({candidates:[candidate]}),generate:async()=>{calls++;return draft;},review:async()=>assert.fail('format refusal must not enter semantic approval')};
+ for(let i=0;i<2;i++){
+  const r=await createLessonService(options).lookup('ice');assert.equal(r.status,'review_required');assert.equal(r.failure.stage,'quality');assert.equal(r.failure.code,'PROGRAM_QUALITY_REJECTED');assert.deepEqual(r.failure.checks,['EXPLANATION_LANGUAGE']);assert.equal(r.content,undefined);assert.equal(r.lesson,undefined);
+ }assert.equal(calls,1);
+}));
+test('an unsuccessful format correction reports the correction stage and retains both drafts',()=>fixture(async store=>{
+ const rejected=text=>({...generated,status:'quality_rejected',quality:{issues:[{code:'EXPLANATION_LANGUAGE',message:'详细说明需要调整。'}]},lesson:{...generated.lesson,explanationZh:text}});
+ const original=rejected('原稿 ice'),revised=rejected('修订稿 ice');
+ const service=createLessonService({store,policyVersion:'failure-after-repair',inspect:async()=>({candidates:[candidate]}),generate:async()=>original,revise:async()=>revised,review:async()=>assert.fail('invalid format cannot be approved')});
+ const r=await service.lookup('ice');assert.equal(r.failure.stage,'correction');assert.equal(r.failure.code,'PROGRAM_QUALITY_REJECTED');
+ const rows=Object.values((await store.exportBackup()).entries);assert(rows.some(x=>x.value.generated?.lesson.explanationZh==='原稿 ice'));assert(rows.some(x=>x.value.generated?.lesson.explanationZh==='修订稿 ice'));assert.equal(r.content,undefined);
+}));
+test('semantic uncertainty and missing dictionary audio remain distinct refusals',()=>fixture(async store=>{
+ const options={store,policyVersion:'failure-other-stages',inspect:async()=>({candidates:[candidate]}),generate:async()=>generated,review:async()=>({approved:false,revisionAllowed:false,rawReview:{verdict:'uncertain'},issues:[{field:'definitionZh',reasonZh:'本次词义需要核对。',quote:'private source'}]})};
+ const r=await createLessonService(options).lookup('ice');assert.equal(r.failure.code,'REVIEW_UNCERTAIN');assert.deepEqual(r.failure.issues,[{field:'definitionZh',reasonZh:'本次词义需要核对。'}]);
+ const noAudio=await createLessonService({...options,policyVersion:'missing-audio',inspect:async()=>({candidates:[{...candidate,pronunciations:[]}]}),generate:async()=>assert.fail('missing audio must not generate')}).lookup('ice');assert.equal(noAudio.failure.code,'DICTIONARY_AUDIO_MISSING');assert.equal(noAudio.failure.stage,'dictionary');
+}));
 test('a structurally valid false article rule reaches independent review and rejection preserves the draft without admission',()=>fixture(async store=>{
  const bad='注意 lantern 是可数名词，单数前需加冠词 a 或 the，复数直接加 s。',material={...generated,lesson:{...generated.lesson,explanationZh:bad}};let reviews=0,generations=0;
  const options={store,policyVersion:'article-semantic-boundary',inspect:async()=>({candidates:[candidate]}),generate:async()=>{generations++;return material;},revise:async()=>assert.fail('a non-revisable rejection must not rewrite the draft'),review:async input=>{

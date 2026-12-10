@@ -30,7 +30,7 @@ export async function createOnlineRuntime({directory,origin,authorize,config,ins
   const model=kind==='generate'?generationModel:reviewModelFor(input,config);
   return gate.run(kind,call,{signal,operationKey:await contentDigest({model,kind,promptVersion:kind==='generate'?generationVersion:reviewVersion,input}),...(model===PLUS_REVIEW_MODEL?{model}:{})});
  };
- const service=createLessonService({store,inspect,policyVersion:policyVersion+'|review:'+reviewVersion+(generationModel===PLUS_GENERATION_MODEL?'|generator:'+generationModel:''),generationVersion,reviewVersion,
+ const service=createLessonService({store,inspect,policyVersion:policyVersion+'|review:'+reviewVersion+'|generation:'+generationVersion+(generationModel===PLUS_GENERATION_MODEL?'|generator:'+generationModel:''),generationVersion,reviewVersion,
   generate:(input,{signal}={})=>charged('generate',input,signal,reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal})),
   revise:allowRevision===false?undefined:(input,{signal}={})=>charged('generate',input,signal,reserve=>generateSample(input,{config,approved:true,reserve,fetcher,signal})),
   review:(input,{signal}={})=>runSemanticReview(input,request=>charged('review',request,signal,reserve=>reviewGeneratedSample(request,{config,approved:true,reserve,fetcher,signal})),{singlePlusReview:config.singlePlusReview===true}) });

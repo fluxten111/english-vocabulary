@@ -10,11 +10,13 @@ const messages = {
   UNCONFIGURED:'在线内容准备尚未启用，目前没有任务在后台运行。词表和进度已保留。',
   PERMISSION_REQUIRED:'词典自动查询和内容保存的使用范围尚未确认，当前未发送查询。',
   ACCESS_REQUIRED:'请先在“备份与设置”用网站密码登录，再回到词表点击生成。现有内容和学习记录不受影响。',
-  DEADLINE:'本轮准备已达到 150 秒上限，已结束等待。已成功的内容保留。',
+  DEADLINE:'本轮已达到 150 秒等待上限。已保存的内容保留，可继续准备未完成内容。',
   REQUEST_TIMEOUT:'词典响应超时，请稍后重试。',
   LOOKUP_FAILED:'词典查询失败，请检查网络后重试。',
   SAVE_FAILED:'内容尚未确认保存，已停止准备。请先处理保存问题。',
   INVALID_RESPONSE:'返回内容与请求或核对记录不一致，未作为学习内容使用。',
+  REVIEW_ROUND_LIMIT:'已处理4轮仍未通过，稿件与审核记录已保存，需要排查。',
+  REVISION_UNCHANGED:'修订稿重复，已停止重复生成并保存记录，需要排查。',
   REVIEW_REQUIRED:'这个词的可靠录音或教学内容尚待补充核对；当前位置已保留。',
   RECALLED_CONTENT:'这份讲解发现了错误，需要重新生成并核对。原词表和学习记录已保留。',
   NOT_FOUND:'词典没有找到匹配词条。',
@@ -178,7 +180,9 @@ export function createPreparer({getBatch,getWords,usable,lookup,commit,publish,r
       const controller=new AbortController();
       const parentAbort=()=>controller.abort(job.controller.signal.reason || cancelled());
       job.controller.signal.addEventListener('abort',parentAbort,{once:true});
-      const remaining=Math.min(Math.max(1000,Math.min(60000,requestWaitMs)),job.deadlineAt-now());
+      // One online generation can include several provider calls. Its wait
+      // still shares the original batch deadline and cannot extend that limit.
+      const remaining=Math.min(Math.max(1000,Math.min(MAX_WAIT_MS,requestWaitMs)),job.deadlineAt-now());
       const timer=setTimer(()=>controller.abort(fail('REQUEST_TIMEOUT',messages.REQUEST_TIMEOUT)),Math.max(0,remaining));
       const requestId=makeId();
       try {
@@ -189,7 +193,7 @@ export function createPreparer({getBatch,getWords,usable,lookup,commit,publish,r
           const committed=await commit(job.batchId,word,result,()=>live(job));
           live(job);if(committed===false)throw fail('SAVE_FAILED',messages.SAVE_FAILED);
           job.items.set(word.id,{status:'ready'});
-        } else job.items.set(word.id,{status:result.status,code:result.status==='not_found'?'NOT_FOUND':'REVIEW_REQUIRED'});
+        } else job.items.set(word.id,{status:result.status,code:result.status==='not_found'?'NOT_FOUND':['REVIEW_ROUND_LIMIT','REVISION_UNCHANGED'].includes(result.failure?.code)?result.failure.code:'REVIEW_REQUIRED'});
         emit(job);return;
       } catch(error) {
         if(job.controller.signal.aborted || !owns(job))throw error;

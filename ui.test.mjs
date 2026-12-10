@@ -608,7 +608,7 @@ test('on-demand: the generate control explicitly requests only missing content',
  assert.match(generate.childNodes.map(node=>node.value||'').join(''),/生成/);assert.match(box.innerHTML,/复用/);
  assert.deepEqual(requested,[]);t.click('data-prepare',before.batches[0].id,box.innerHTML);await settle();
  assert.deepEqual(requested,['wordb']);assert.deepEqual(t.state().words,before.words);assert.equal(t.state().batches[0].preparation.status,'partial');
- assert.match(box.innerHTML,/重新生成未完成内容/);assert.deepEqual(t.state().events,[]);
+ assert.match(box.innerHTML,/继续准备未完成内容/);assert.deepEqual(t.state().events,[]);
 });
 test('on-demand: local readiness reveals an enter-current-practice control without replacing the waiting card',async()=>{
  const requested=[];const t=await setup({allMissing:true,lookup:async word=>{requested.push(word.normalized);return {status:'review_required'};}});

@@ -1,4 +1,5 @@
 import {norm} from './core.mjs';
+import {publicLessonFailure} from './lesson-failure.mjs';
 import {contentDigest} from './content.mjs';
 import {inspectDictionaryResponse} from './dictionary-provider.mjs';
 import {createLessonService} from './scripts/lesson-service.mjs';
@@ -6,6 +7,8 @@ import {createDurableLessonStore,createDurablePaidGate} from './scripts/durable-
 import {generateSample,SAMPLE_MODEL,generationModelFor,generationProtocolVersion,PLUS_GENERATION_MODEL} from './scripts/q3b-qwen.mjs';
 import {reviewGeneratedSample,reviewProtocolVersion,reviewModelFor} from './scripts/qwen-review.mjs';
 import {runSemanticReview} from './scripts/semantic-review.mjs';
+import {runDualReview,dualRequestDigest,modelForRole,DUAL_REVIEW_VERSION,DUAL_REVIEW_PROMPT} from './scripts/dual-review.mjs';
+import {reviewDualSample} from './scripts/dual-review-provider.mjs';
 import {sealMaterial} from './scripts/signed-material.mjs';
 import {createLessonAuthentication,validatePasswordConfig,sessionBearer} from './scripts/lesson-auth.mjs';
 
@@ -32,7 +35,9 @@ function basicConfig(env,{binding=true}={}){
  }catch{throw Error('UNCONFIGURED');}
  if(env.LESSON_SINGLE_PLUS_REVIEW_ENABLED==='true'&&env.LESSON_PLUS_REVIEW_APPROVED!=='true')throw Error('UNCONFIGURED');
  if(env.LESSON_PLUS_GENERATION_APPROVED==='true'&&env.LESSON_PLUS_REVIEW_APPROVED!=='true')throw Error('UNCONFIGURED');
- return {origin:allowedOrigin(env),accessToken:env.LESSON_ACCESS_TOKEN,mwKey:env.MW_API_KEY,initialExposureNano:Number(baseline),ceilingNano:Number(ceiling),privateJwk,publicJwk,revise:env.LESSON_REVISION_ENABLED==='true',qwen:{apiKey:env.QWEN_API_KEY,baseUrl:endpoint.href,model:SAMPLE_MODEL,reviewThinking:env.LESSON_REVIEW_THINKING_ENABLED==='true',plusReviewApproved:env.LESSON_PLUS_REVIEW_APPROVED==='true',singlePlusReview:env.LESSON_SINGLE_PLUS_REVIEW_ENABLED==='true',plusGenerationApproved:env.LESSON_PLUS_GENERATION_APPROVED==='true'}};
+ const dualReview=env.LESSON_DUAL_REVIEW_ENABLED==='true';
+ if(dualReview&&(env.LESSON_PLUS_REVIEW_APPROVED!=='true'||env.LESSON_PLUS_GENERATION_APPROVED==='true'||typeof env.GLM_API_KEY!=='string'||!env.GLM_API_KEY.trim()||env.GLM_API_KEY.length>512||/\s/.test(env.GLM_API_KEY)))throw Error('UNCONFIGURED');
+ return {origin:allowedOrigin(env),accessToken:env.LESSON_ACCESS_TOKEN,mwKey:env.MW_API_KEY,initialExposureNano:Number(baseline),ceilingNano:Number(ceiling),privateJwk,publicJwk,revise:env.LESSON_REVISION_ENABLED==='true',dualReview,...(dualReview?{glm:{apiKey:env.GLM_API_KEY}}:{}),qwen:{apiKey:env.QWEN_API_KEY,baseUrl:endpoint.href,model:SAMPLE_MODEL,reviewThinking:env.LESSON_REVIEW_THINKING_ENABLED==='true',plusReviewApproved:env.LESSON_PLUS_REVIEW_APPROVED==='true',singlePlusReview:env.LESSON_SINGLE_PLUS_REVIEW_ENABLED==='true',plusGenerationApproved:env.LESSON_PLUS_GENERATION_APPROVED==='true'}};
 }
 export function authorized(request,token){
  const value=request.headers.get('Authorization')||'',expected='Bearer '+token;let mismatch=value.length^expected.length;
@@ -102,8 +107,8 @@ export class LessonCoordinator {
   this.configDigest=fingerprint;
   this.runtime=(async()=>{
    const privateKey=await signingKey(config);
-   const gate=createDurablePaidGate(this.storage,{initialExposureNano:config.initialExposureNano,ceilingNano:config.ceilingNano,plusGenerationApproved:config.qwen.plusGenerationApproved});await gate.snapshot();
-   const store=createDurableLessonStore(this.storage),reviewVersion=reviewProtocolVersion(config.qwen),generationVersion=generationProtocolVersion(config.qwen),generationModel=generationModelFor(config.qwen);
+   const gate=createDurablePaidGate(this.storage,{initialExposureNano:config.initialExposureNano,ceilingNano:config.ceilingNano,plusGenerationApproved:config.qwen.plusGenerationApproved,glmReviewApproved:config.dualReview});await gate.snapshot();
+   const store=createDurableLessonStore(this.storage),reviewVersion=config.dualReview?DUAL_REVIEW_VERSION+'-'+await contentDigest(DUAL_REVIEW_PROMPT):reviewProtocolVersion(config.qwen),generationVersion=generationProtocolVersion(config.qwen),generationModel=generationModelFor(config.qwen);
    const paid=async(kind,input,signal,call)=>{
     const model=kind==='generate'?generationModel:reviewModelFor(input,config.qwen);
     const task=gate.run(kind,call,{signal,model,operationKey:await contentDigest({model,kind,promptVersion:kind==='generate'?generationVersion:reviewVersion,input})});
@@ -112,13 +117,17 @@ export class LessonCoordinator {
     this.state.waitUntil?.(task.catch(()=>{}));return task;
    };
    const generate=(input,{signal}={})=>paid('generate',input,signal,reserve=>generateSample(input,{config:config.qwen,approved:true,reserve,fetcher:this.fetcher,signal}));
+   const review=(input,{signal}={})=>config.dualReview?runDualReview(input,{signal,request:async(role,data)=>{
+    const task=gate.run('review',reserve=>reviewDualSample(role,data,{config,reserve,fetcher:this.fetcher,signal}),{signal,model:modelForRole(role),operationKey:await dualRequestDigest(role,data)});
+    this.state.waitUntil?.(task.catch(()=>{}));return task;
+   }}):runSemanticReview(input,request=>paid('review',request,signal,reserve=>reviewGeneratedSample(request,{config:config.qwen,approved:true,reserve,fetcher:this.fetcher,signal})),{singlePlusReview:config.qwen.singlePlusReview});
    const inspect=async word=>{
     const quota=await this.env.QUOTA.getByName('learners').fetch('https://quota.internal/check',{method:'POST'});if(!quota.ok)throw Error('DICTIONARY_QUOTA');
     const url=new URL('https://www.dictionaryapi.com/api/v3/references/learners/json/'+encodeURIComponent(norm(word)));url.searchParams.set('key',config.mwKey);
     const response=await this.fetcher(url,{headers:{Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(12000)});if(!response.ok)throw Error('DICTIONARY_UNAVAILABLE');
     const text=await response.text();if(text.length>1000000)throw Error('DICTIONARY_UNAVAILABLE');return inspectDictionaryResponse(JSON.parse(text),word);
    };
-   const service=createLessonService({store,inspect,policyVersion:'independent-ai-A-20261130.2|review:'+reviewVersion+(generationModel===PLUS_GENERATION_MODEL?'|generator:'+generationModel:''),generationVersion,reviewVersion,generate,...(config.revise?{revise:generate}:{}),review:(input,{signal}={})=>runSemanticReview(input,request=>paid('review',request,signal,reserve=>reviewGeneratedSample(request,{config:config.qwen,approved:true,reserve,fetcher:this.fetcher,signal})),{singlePlusReview:config.qwen.singlePlusReview})});
+   const service=createLessonService({store,inspect,policyVersion:'independent-ai-A-20261130.2|review:'+reviewVersion+'|generation:'+generationVersion+(generationModel===PLUS_GENERATION_MODEL?'|generator:'+generationModel:''),generationVersion,reviewVersion,generate,...(config.revise?{revise:generate}:{}),review});
    return {service,privateKey,publicKey:config.publicJwk};
   })();return this.runtime;
  }
@@ -128,7 +137,8 @@ export class LessonCoordinator {
   try{
    const runtime=await this.initialize(config),result=await runtime.service.lookup(body.word,{signal:request.signal});
    const envelope={schema:1,requestId:body.requestId,wordId:body.wordId,normalizedForm:norm(body.word),provider:'merriam-webster/learners'};
-   return reply(config.origin,result.status==='ready'?{...envelope,status:'ready',content:await sealMaterial(result,runtime.privateKey,runtime.publicKey)}:{...envelope,status:result.status==='not_found'?'not_found':'review_required'});
+   const failure=publicLessonFailure(result.failure);
+   return reply(config.origin,result.status==='ready'?{...envelope,status:'ready',content:await sealMaterial(result,runtime.privateKey,runtime.publicKey)}:{...envelope,status:result.status==='not_found'?'not_found':'review_required',...(failure?{failure}:{})});
   }catch(error){
    const quota=['BUDGET_EXHAUSTED','GENERATION_BLOCKED','DICTIONARY_QUOTA'].includes(error.message),configuration=['UNCONFIGURED','INVALID_BASELINE','BASELINE_MISMATCH'].includes(error.message);
    return reply(config.origin,{code:quota?'QUOTA':configuration?'UNCONFIGURED':'LOOKUP_FAILED'},quota?429:503);
